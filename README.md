@@ -17,10 +17,13 @@
 > **源码公开 · 完全免费 · 严禁倒卖与抹除署名**：本项目启动器与脚本基于 **[PolyForm Noncommercial License 1.0.0](LICENSE)** 开源，仅限个人非商业使用，严禁有偿售卖、收费整合包/网盘/群分发及收费代安装。**二次修改/衍生分发须严格遵守 [NOTICE](NOTICE)**：允许署二改作者名，但必须完整保留原始作者（`TheAutomatic`）与全部上游作者署名、官方仓库链接及 `Required Notice:` 声明，严禁移除署名或篡改二进制信息/版本号冒充原创。如付费购买请立即申请退款并举报卖家！详见[第 6 节：免费声明、署名与非商业许可](#6-免费声明署名与非商业许可)。
 >
 > **📌 分支与版本说明**：早期历史开发记录保留在 **`main`** 分支；自 **`v2.0`** 起，本项目重构为更轻量的图形化启动器，方便日常使用与后续开发。旧版 `1.x` 文档见 **[Legacy README](docs/legacy-readme/README.md)**。
+> 
+> **🔀 非官方分支 / Unofficial Fork**：本仓库是 **[TheAutomatic/dlss-5-amd-project](https://github.com/TheAutomatic/dlss-5-amd-project)** 的非官方非商业合并修改版（分支 `rdna3-linux`），**不是原创项目**，也不代表原作者。**本人只是个搬运工**：全程由 **WorkBuddy + DeepSeek Flash 1214** 完成，本人只是出于玩游戏的需要发起并测试。本分支相对上游新增了 **Linux x86_64 的 HelixSR 集成**（HLX DLSS Model E / Preset K、HLX FSR 4 / HLX FSR 4 Full，走官方 OptiScaler v10 的 `custom/` 提供者）与 **XeFG 2X–6X 多倍帧生成解锁**（`XeFGUnlock.asi`，GPL-3.0）。全部上游、插件链接/署名/许可说明见 **[FORK_NOTICE.md](FORK_NOTICE.md)** 与下方第 6 节；`LICENSE`、`NOTICE` 与所有 `Required Notice:` 行保持原样，仅限个人非商业使用，禁止售卖/付费分发/付费安装及抹除署名。
 
 **特别感谢**：各位用户的测试与反馈，以及 Bilibili 数十位热心网友共同参与设计水獭图标！
 
-**项目主页：[github.com/TheAutomatic/dlss-5-amd-project](https://github.com/TheAutomatic/dlss-5-amd-project)**
+**上游项目主页 / Upstream：[github.com/TheAutomatic/dlss-5-amd-project](https://github.com/TheAutomatic/dlss-5-amd-project)**  
+**本分支仓库 / This fork：[github.com/mochuan-dev/dlss-5-amd-project](https://github.com/mochuan-dev/dlss-5-amd-project)**
 
 ---
 
@@ -169,6 +172,9 @@ WINEDLLOVERRIDES="dxgi=n,b" %command%
 - **[TheAutomatic / OpenSR](https://github.com/TheAutomatic/OpenSR)** (`opensr-amd.asi`) — 随包附带许可与第三方声明（见 `Licenses/OpenSR_LICENSE.txt`、`Licenses/OpenSR_THIRD_PARTY.md`）：AMD 平台 OpenSR 超分辨率 ASI 插件；
 - **[RenoDX / clshortfuse](https://github.com/clshortfuse/renodx)** — **MIT License**：RenoDX 风格色调映射与色彩处理算法（`Licenses/RenoDX_MIT.txt`）；
 - **[OptiPatcher](https://github.com/optiscaler/OptiPatcher)** — **GPL-3.0 License**：原生 DLSS 选项解锁 ASI 插件（作为独立聚合未经修改分发，对应源码说明见 `Licenses/OptiPatcher_SOURCE.txt`）。
+- **[lonewolf0622 / HelixSR](https://github.com/lonewolf0622/HelixSR)** — **HelixSR Freeware License**（**不随本仓库/发布包分发**）：提供 HLX DLSS（Model E / Preset K）与 HLX FSR 4 / HLX FSR 4 Full 运行时；需用户在本机用官方 `helixsr-setup.sh` 从 NVIDIA DLSS DLL 构建，构建产物属 NVIDIA 材料，禁止分享/上传。本分支通过官方 OptiScaler v10 的 `custom/` 机制接入，详细来源与许可说明见 [FORK_NOTICE.md](FORK_NOTICE.md)；
+- **[XeFGUnlock.asi](tools/linux/xefg-unlock/README.md)** — **GPL-3.0 License**：本分支新增的独立 ASI 插件，移植自 [OptiScaler](https://github.com/optiscaler/OptiScaler) commit [`bb1619ec`](https://github.com/optiscaler/OptiScaler/commit/bb1619ec) 的 `XeFGUnlock.h` + `XeFGPacing.h`，用于把 A 卡 XeFG 倍率解锁到 2X–6X（源码见 `tools/linux/xefg-unlock/`，对应源码声明见包内 `licenses/XeFGUnlock_SOURCE.txt`）；
+- **[DLSS Enabler](https://www.nexusmods.com/site/mods/757)**（作者 Artur Graniszewski，**可选、用户自备、不随包分发**）— 启动器支持导入其 `dlss-enabler-headless.dll` 以在游戏内使用 `Artur's DLSSG` / `Combo` 多倍帧生成；
 
 #### 兼容模式与随包第三方开源组件（作为独立聚合按各自原协议分发）
 - **[ReShade](https://github.com/crosire/reshade)** (`ReShade64.dll` / `ReShade32.dll` 及标准着色器头文件) — **BSD-3-Clause License**（`Licenses/ReShade-LICENSE.md`）；
@@ -180,4 +186,4 @@ WINEDLLOVERRIDES="dxgi=n,b" %command%
 - **[Inter Font](https://github.com/rsms/inter)**（菜单字体）— **SIL Open Font License 1.1**（`Licenses/Inter-LICENSE.txt`）；
 - **[AMD FidelityFX SDK / FSR](https://github.com/GPUOpen-Effects/FidelityFX-FSR)**、**[Intel XeSS](https://github.com/intel/xess)** 与 **DirectX Agility SDK** — 随 OptiScaler / DLSSNR-AMD 保留原许可文本（见 `Licenses/FidelityFX_*`、`Licenses/XeSS_LICENSE.txt`、`Licenses/DirectX_LICENSE.txt`）。
 
-> 本仓库与发布包**不包含**任何 NVIDIA 专有二进制文件（`nvngx_dlssnr.dll` / `nvngx_dlssd.dll`）或从其中提取的模型权重文件（`*.bin`）。所有模型权重均由用户在本地通过自身合法持有的驱动/游戏文件离线提取生成。
+> 本仓库与发布包**不包含**任何 NVIDIA 专有二进制文件（`nvngx_dlssnr.dll` / `nvngx_dlssd.dll` / `nvngx_dlss.dll` 等）、HelixSR 二进制/构建网络（`helixsr.dll` 等）、DLSS Enabler DLL 或从 NVIDIA 文件中提取的模型权重文件（`*.bin`）。所有模型权重与 HelixSR 网络均由用户在本地通过自身合法持有的文件离线生成；HelixSR 构建产物不得分享或上传。
