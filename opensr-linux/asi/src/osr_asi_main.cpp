@@ -777,6 +777,9 @@ bool create_runtime_ctx(const FeatureCtx& c, ID3D12Device* dev, const NVSDK_NGX_
                ((f & NVSDK_NGX_DLSS_Feature_Flags_MVJittered) ? OSR_CREATE_MV_JITTERED : 0) |
                (c.auto_exposure ? OSR_CREATE_AUTO_EXPOSURE : 0);
     ci.options = OSR_OPTION_GIVEN | (s.fast ? OSR_OPTION_FAST : 0) | (s.history_filter ? 0 : OSR_OPTION_FILTER_FAST);
+    char history_tex[2] = {};
+    if (GetEnvironmentVariableA("OSR_RRL_TEX", history_tex, sizeof history_tex) == 1 && history_tex[0] == '1')
+        ci.options |= OSR_OPTION_HISTORY_TEX;
 
     out_osr = nullptr;
     const int32_t rc = g_api.Create(&ci, &out_osr);

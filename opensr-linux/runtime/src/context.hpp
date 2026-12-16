@@ -3,7 +3,9 @@
 // interface. Models: model_k.cpp (preset K, PaddedWindow), model_rrl.cpp (presets L and M, RRLite).
 // Ownership for parallel work: docs/../OpenSR/COORD-KLM.md.
 #pragma once
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <d3d12.h>
@@ -70,6 +72,7 @@ struct Model {
     virtual void evaluate(OsrContext& c, const OsrFrame& fr, bool reset, uint32_t slot) = 0;
     virtual uint32_t preset() const = 0;
     virtual void destroy(OsrContext&) {}
+    virtual void stats(OsrContext&) {}   // tests: logs the buffers the previous frame left (before this frame's recording)
     // creation flags the model takes (throws std::invalid_argument on the rest); by default HDR colour and motion
     // vectors at render resolution only. MV at output resolution: the "mv" buffer is output sized.
     virtual void check_flags(uint32_t flags) const {
@@ -103,6 +106,7 @@ struct OsrContext {
     std::filesystem::path spv;
     std::wstring cache_root;   // ci.cache_dir or the default: also where the places of another build's weights are kept
     bool rdna3 = false;   // spv holds the kernels built for RDNA3's fragment layout (marker rdna3.txt, CMake OSR_GFX11)
+    bool rdna2 = false;   // spv holds the RX 6000 kernels, no matrix instructions (marker rdna2.txt, CMake OSR_RDNA2)
     uint32_t mw = 0, mh = 0, ow = 0, oh = 0, nw = 0, nh = 0, opitch = 0, flags = 0;
     uint32_t options = 0;   // OsrCreateOptions; without OSR_OPTION_GIVEN the environment decides
     // this frame's output format; a model that stores it itself into "raw_out" (rows of pitch_of bytes) sets
@@ -118,6 +122,7 @@ struct OsrContext {
     bool rgb9e5_uav_ok = false;                  // TYPED_UNORDERED_ACCESS_VIEW | UAV_TYPED_STORE for R9G9B9E5_SHAREDEXP
     bool direct_in = false, direct_out = false;  // this frame: inputs read through views, output stored through one
     int last_path = 0;                           // logged when it changes
+    uint64_t skipped = 0;                        // Vulkan executor: frames whose list could not be cut yet
     std::map<std::string, Buffer> b;
     Buffer prm;   // upload ring: per slot kSlotBytes
     static constexpr uint32_t kSlotBytes = 1024;
@@ -129,16 +134,18 @@ struct OsrContext {
     ~OsrContext();
     void log(const char* fmt, ...);
     Buffer& B(const std::string& n) { return b.at(n); }
+    // the buffers the game's list copies into or out of (runtime.cpp: ingest, output)
+    static bool shared(const std::string& n) { return n == "color" || n == "depth" || n == "mv" || n == "out" || !n.compare(0, 4, "raw_"); }
     Buffer& mk(const std::string& n, uint64_t size) {
         auto& x = b[n];
-        if (!x.res) x = gpu->create(size);
+        if (!x.res) x = gpu->create(size, shared(n));
         return x;
     }
     void ensure(const std::string& n, uint64_t size) {
         auto& x = b[n];
         if (x.res && x.size >= size) return;
         if (x.res) gpu->destroy(x);
-        x = gpu->create(size);
+        x = gpu->create(size, shared(n));
     }
     const Kernel& K(const std::string& n) {
         auto it = k.find(n);
@@ -156,7 +163,7 @@ struct OsrContext {
     void ingest(const OsrTexture& t, const char* raw, const char* dst, int mode, uint32_t w, uint32_t h, float scale = 1.0f);
     std::string check_views();
     std::string check_sampler_views();
-    void plan_views(const OsrFrame& fr, std::vector<D3D12_RESOURCE_BARRIER>& back);
+    uint32_t plan_views(const OsrFrame& fr, D3D12_RESOURCE_BARRIER* back);
 };
 
 }  // namespace osr

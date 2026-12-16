@@ -327,7 +327,7 @@ struct ModelRrl : Model {
     // Indexed strictly by adapter LUID; invalidated & re-probed on device recreation or driver/compiler identity change.
     bool tlay_probe(OsrContext& c) {
         const uint64_t luid_key = luid_to_u64(c.gpu->d3d()->GetAdapterLuid());
-        const uint64_t dev_tok = device_identity_token(c.gpu->d3d());
+        const uint64_t dev_tok = c.gpu->vk() ? 0 : device_identity_token(c.gpu->d3d());
         const std::wstring drv_key = c.gpu->cache_dir();
         const std::string probe_path = osr::u8::text(c.spv / L"rrl_tlay_probe.spv");
         const std::string vk_id = c.vkc ? (std::to_string(c.vkc->driver_version) + "|" + c.vkc->driver_info) : std::string();
@@ -748,8 +748,8 @@ struct ModelRrl : Model {
         // and upload immutable weights before allocating history resources.
         is_ldr = !(c.flags & OSR_CREATE_HDR);
         ldr = is_ldr ? "_ldr" : "";
-        fp8 = !c.rdna3 && !c.gpu->vulkan() && !env_flag_on("OSR_NO_FP8") &&
-              (c.vkc ? c.vkc->fp8
+        fp8 = !c.rdna3 && !c.rdna2 && !env_flag_on("OSR_NO_FP8") &&
+              (c.gpu->vk() ? c.gpu->vk_fp8() : c.vkc ? c.vkc->fp8
                      : c.gpu->elf_cached(osr::u8::text(c.spv / L"rrl_tlay_probe.spv"), 32) ||
                            c.gpu->elf_cached(osr::u8::text(c.spv / L"rrl_blk64_0f8.spv"), 32) ||
                            c.gpu->elf_cached(osr::u8::text(c.spv / L"rrl_blk64_0mf8t.spv"), 32) ||
@@ -780,8 +780,13 @@ struct ModelRrl : Model {
             c.log("RRLite FP8 blocks: %s", tlay ? "transposed tiles (rrl_blk*f8t, element order checked)"
                                                 : off ? "row tiles (OSR_RRL_NO_TLAY)" : "row tiles (cooperative matrix element order not the expected one)");
         }
-        h8 = c.rdna3 && fast_opt && !exact_opt;
+        h8 = (c.rdna3 && fast_opt && !exact_opt) || c.rdna2;
         if (h8) {
+            if (c.rdna2) {
+                if (!fast_opt || exact_opt) c.log("RX 6000: L / M run the fast profile only");
+                for (const char* k : {"enc0.g1", "dec0.g1", "enc0.we1", "dec0.wu", "dec1.wu", "dec2.wu"})
+                    if (blob.off.count(k) && blob.at(k) % 16) throw std::runtime_error(std::string("RRLite: ") + k + " not 16-byte aligned");
+            }
             fx = "xf";
             nocl = bounded() && !clamp_opt;
             nocl32 = P == 1 && bounded_st({"enc0", "dec0"}) && !clamp_opt;
@@ -799,7 +804,7 @@ struct ModelRrl : Model {
         }
 
         // Acquire or upload immutable GPU weights, isolated by (device + instance token, preset, layout flags, content SHA-256).
-        const uint64_t dev_tok = device_identity_token(c.gpu->d3d());
+        const uint64_t dev_tok = c.gpu->vk() ? 0 : device_identity_token(c.gpu->d3d());
         if (dev_tok != 0) {
             uint8_t combined[64];
             const auto d1 = sha256_bytes(blob.bytes.data(), blob.bytes.size());
@@ -836,12 +841,17 @@ struct ModelRrl : Model {
         }
 
         // Step 2 (Rev 5 §5.3): Resolve history filter & Texture2D + HW sampler policy BEFORE allocating the 6 history resources.
+        char hist_env[8] = {};
+        const bool hist = (c.options & OSR_OPTION_GIVEN) ? (c.options & OSR_OPTION_HISTORY_TEX) != 0
+                                                        : GetEnvironmentVariableA("OSR_RRL_TEX", hist_env, sizeof hist_env) && hist_env[0] == '1';
         {
             char v[8] = {};
             const bool earlier = (c.options & OSR_OPTION_GIVEN) ? (c.options & OSR_OPTION_FILTER_FAST) != 0
                                                                 : GetEnvironmentVariableA("OSR_RRL_FILTER", v, sizeof v) && v[0] == '0';
             blf = earlier ? "_b0" : "";
-            c.log("history filter: %s", blf.empty() ? "RTX (measured)" : "fast (earlier guess)");
+            use_tex_hist = hist && !c.rdna3 && !c.rdna2 && c.tex_hist_ok && !opt_no_texhist && earlier;
+            c.log("history filter: %s%s", blf.empty() ? "RTX (measured)" : "fast (earlier guess)",
+                  use_tex_hist ? ", history in textures (hardware sampler)" : "");
         }
         l8 = fp8 && !env_flag_on("OSR_RRL_NOFP8") ? "_f8" : "";
         if (P == 1) c.log("L C=32 kernels: %s E4M3 conversions", l8.empty() ? "integer" : "native");
@@ -851,7 +861,6 @@ struct ModelRrl : Model {
         if (feat8) c.log("features as E4M3 codes (24 bytes per point)");
         // Gate Texture2D + HW linear sampler strictly to fast history filter (_b0);
         // HistoryFilter=1 (blf.empty()) preserves the exact RTX measured software filter.
-        use_tex_hist = c.tex_hist_ok && !opt_no_texhist && blf == "_b0";
 
         // Step 3 (Rev 5 §5.3): Activations + mutually exclusive allocation of the 6 migrated history resources
         // (ih0/ih1, dsh, mvd0/mvd1, mvn): either swizzled Texture2D OR linear buffers — never both!
@@ -947,10 +956,11 @@ struct ModelRrl : Model {
             c.log("RRLite history: Texture2D + HW sampler (ih=RGBA16F %ux%u, dsh=R10G10B10A2 %ux%u, mv=RG16F %ux%u)",
                   Wi, Hi, Wd, Hd, c.mw, c.mh);
         } else {
-            const char* why_fb = opt_no_texhist ? "OSR_RRL_NO_TEXHIST=1"
-                                 : blf.empty()  ? "HistoryFilter=1 (RTX measured)"
-                                 : !c.views_ok  ? "views disabled"
-                                                : "hw_sampler unavailable";
+            const char* why_fb = !hist           ? "disabled (opt-in)"
+                                 : opt_no_texhist ? "OSR_RRL_NO_TEXHIST=1"
+                                 : blf.empty()    ? "HistoryFilter=1 (RTX measured)"
+                                 : !c.views_ok    ? "views disabled"
+                                                  : "hw_sampler unavailable";
             c.log("RRLite history: buffer fallback (%s)", why_fb);
         }
         c.log("RRLite front/back: feat=%s%s(wave%u) post=%s%s(wave%u) down=%s(wave%u)",
@@ -1046,14 +1056,15 @@ struct ModelRrl : Model {
         if (rw != plan_rw || rh != plan_rh) rebuild_plan(rw, rh);
         const uint64_t f = c.frames;
         const int cur = int(f & 1), prv = cur ^ 1;
-        if (reset) pjx = fr.jitter_x, pjy = fr.jitter_y;
+        const float jx = std::isfinite(fr.jitter_x) ? fr.jitter_x : 0.0f, jy = std::isfinite(fr.jitter_y) ? fr.jitter_y : 0.0f;
+        if (reset) pjx = jx, pjy = jy;
 
         uint8_t* pb = c.slot_ptr(slot);
         memset(pb, 0, 512);
         {
             Blk p{pb};
             p.i(0, {int(rw), int(rh), int(Wn), int(Hn), int(Wi), int(Hi), int(Wd), int(Hd), int(c.ow), int(c.oh)});
-            p.f2(40, fr.jitter_x, fr.jitter_y);
+            p.f2(40, jx, jy);
             p.f2(48, pjx * (float(rw) / float(prw)), pjy * (float(rh) / float(prh)));
             p.f2(56, fr.mv_scale_x != 0 ? fr.mv_scale_x : 1.0, fr.mv_scale_y != 0 ? fr.mv_scale_y : 1.0);
             p.f2(352, float(rw) / float(c.ow), float(rh) / float(c.oh));
@@ -1185,7 +1196,7 @@ struct ModelRrl : Model {
                                                   : c.out_packed ? c.raw_out_res : br.out};
             c.gpu->dispatch_tracked(*k_down[din | dout], fb.b, fb.n, gdiv(c.ow, 16), gdiv(c.oh, 16), 1, rd, nrd, wd, 1);
         }
-        pjx = fr.jitter_x, pjy = fr.jitter_y;
+        pjx = jx, pjy = jy;
     }
 };
 

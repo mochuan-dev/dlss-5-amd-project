@@ -18,7 +18,7 @@ out/
 
 # Build
 /build/
-/build-*/
+build-*/
 /dist/
 capture/build/
 

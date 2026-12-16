@@ -56,6 +56,7 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 Components ported/adapted from [TheAutomatic/OpenRR-ASI](https://github.com/TheAutomatic/OpenRR-ASI) (`asi-plugin`) and [mochizuki0323/DLSSNR-AMD](https://gitlab.com/mochizuki0323/DLSSNR-AMD):
 - `runtime/src/aco_pal.hpp`: adapted from DLSSNR-AMD's `windows/src/core/nr_pal_binary.hpp` (mochizuki0323), MIT License (also preserved in `runtime/THIRD_PARTY.md`).
 - `runtime/src/path_u8.hpp`: UTF-8 wide Win32 path helpers, ported from OpenRR-ASI (originally adapted from DLSSNR-AMD), MIT License.
+- `runtime/src/split.cpp`, `runtime/src/split.hpp`: OpenRR command-list split, adapted from DLSSNR-AMD (mochizuki0323), MIT License; see `runtime/THIRD_PARTY.md`.
 - `asi/src/osr_ngx_abi.hpp`: MinGW/MSVC `NVSDK_NGX_Parameter` 17-slot vtable ABI (clean-room declarations for binary interoperability without NVIDIA SDK header dependencies), ported from OpenRR-ASI (originally adapted from DLSSNR-AMD), MIT License.
 - `asi/src/osr_lang.hpp`, `asi/src/osr_opti_plugin.{hpp,cpp}`, `asi/src/osr_asi_main.cpp`, `asi/build/vulkan_lazy.sh`, `asi/build/make_lang.py`, `asi/build/build_asi.sh`, and `create_carrier_root_signature()` in `runtime/src/d3d12.cpp`: ported/adapted from OpenRR-ASI and DLSSNR-AMD.
 

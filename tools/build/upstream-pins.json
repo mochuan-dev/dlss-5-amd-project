@@ -51,10 +51,10 @@
     "archiveSha256": "d6981b1cbc07afd0d144e3160dc0e5ebbb1745365d89b4138c04888c672da6d7"
   },
   "opensr": {
-    "version": "0.1.0plus1",
-    "archiveName": "OpenSR-v0.1.0plus1-linux1-OptiScaler.zip",
-    "archiveUrl": "https://github.com/mochuan-dev/dlss-5-amd-project/releases/download/v2.3.18-rdna3-test/OpenSR-v0.1.0plus1-linux1-OptiScaler.zip",
-    "archiveSha256": "6fa390d4cd3a86ccd1d613961921e46dfe5a5f7b61e8cc85facafe503986064b"
+    "version": "0.1.2",
+    "archiveName": "OpenSR-v0.1.2-linux1-OptiScaler.zip",
+    "archiveUrl": "https://github.com/mochuan-dev/dlss-5-amd-project/releases/download/v2.3.19-rdna3-test/OpenSR-v0.1.2-linux1-OptiScaler.zip",
+    "archiveSha256": "e7022170671d56c7344ba10f9e694e1153bce77e2d3470feec860341516afe05"
   },
   "cameraFilters": {
     "version": "4.0.0",

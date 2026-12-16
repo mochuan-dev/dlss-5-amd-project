@@ -8,6 +8,7 @@ add_library(OpenSR_asi SHARED
     src/osr_asi_main.cpp
     src/osr_opti_plugin.cpp
     ${RT}/src/runtime.cpp ${RT}/src/model_k.cpp ${RT}/src/model_rrl.cpp ${RT}/src/d3d12.cpp ${RT}/src/vkc.cpp
+    ${RT}/src/vkexec.cpp ${RT}/src/split.cpp
     ${RT}/src/weights.cpp ${RT}/src/weights_rrl.cpp ${RT}/src/dll_find.cpp
     ${MH}/src/hook.c ${MH}/src/trampoline.c ${MH}/src/buffer.c ${MH}/src/hde/hde64.c)
 target_include_directories(OpenSR_asi PRIVATE

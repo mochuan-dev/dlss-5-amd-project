@@ -46,7 +46,7 @@ OpenSR for OptiScaler 10 — 简易安装说明 (Win64 D3D12)
   直接选择对应条目即可切换 DLSS 模型（K 最轻，L / M 为 RRLite 预设，画质更锐利、GPU 开销更高；
   不再提供单独的 OpenSR 通用入口，避免与默认的 K 模型重复）。
   也可以直接在 OptiScaler.ini 写 Dx12Upscaler=OpenSR K（或 OpenSR L / OpenSR M）锁定模型。
-- 左侧 PLUGINS -> OpenSR 标签页仍可调整 Fast Profile、RTX History Filter、Auto Exposure、语言等全部选项。
+- 左侧 PLUGINS -> OpenSR 标签页仍可调整 Fast Profile、RTX History Filter、Auto Exposure、语言等选项。
 
 --------------------------------------------------------------------
 三、多语言与中文显示（5 种语言）

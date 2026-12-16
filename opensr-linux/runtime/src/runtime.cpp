@@ -125,23 +125,33 @@ fs::path resolve_spv_dir(const fs::path& base) {
 
 // The GPU family from the EF_AMDGPU_MACH of the driver's ELF: RDNA4 (gfx1200 / gfx1201) runs the opensr kernels; RDNA3 and
 // RDNA 3.5 (gfx1100-1103, gfx1150-1153) the set built for their fragment layout (CMake OSR_GFX11, opensr-gfx11 beside
-// opensr, marker rdna3.txt). Anything else is refused. Returns true for RDNA3.
-bool gpu_family(const std::vector<uint8_t>& elf, const std::string& gpu) {
+// opensr, marker rdna3.txt); the RX 6000 (gfx1030-1032, gfx1034; not the APUs) the set without matrix instructions
+// (CMake OSR_RDNA2, opensr-gfx103, marker rdna2.txt), also on any GPU with OSR_FORCE_RDNA2=1. Anything else is refused.
+// Returns 4, 3 or 2.
+int gpu_family(const std::vector<uint8_t>& elf, const std::string& gpu) {
+    if (const char* f = getenv("OSR_FORCE_RDNA2"); f && !strcmp(f, "1")) return 2;
     const uint32_t mach = elf_mach(elf);
-    if (mach == 0x48 || mach == 0x4e) return false;
+    if (mach == 0x48 || mach == 0x4e) return 4;
     for (uint32_t m : {0x41u, 0x46u, 0x47u, 0x44u, 0x43u, 0x4au, 0x55u, 0x58u})
-        if (mach == m) return true;
+        if (mach == m) return 3;
+    for (uint32_t m : {0x36u, 0x37u, 0x38u, 0x3eu})
+        if (mach == m) return 2;
     throw std::invalid_argument("GPU " + gpu + " (gfx mach 0x" + [&] { char b[16]; snprintf(b, sizeof b, "%x", mach); return std::string(b); }() +
-                                ") is not an RX 9000 (RDNA4) or RX 7000 (RDNA3): OpenSR runs on those only");
+                                ") is not an RX 9000 (RDNA4), RX 7000 (RDNA3) or RX 6000 (RDNA2): OpenSR runs on those only");
 }
 
 bool rdna3_set(const fs::path& d) { return fs::exists(d / L"rdna3.txt"); }
+bool rdna2_set(const fs::path& d) { return fs::exists(d / L"rdna2.txt"); }
 
-// RDNA3: the kernel folder holding the RX 7000 set (data_dir as given when it is one, else opensr-gfx11 beside it)
-fs::path rdna3_dir(const fs::path& d) {
-    if (rdna3_set(d)) return d;
-    const fs::path g = d.parent_path() / (d.filename().wstring() + L"-gfx11");
-    if (!rdna3_set(g)) throw std::invalid_argument("RX 7000 (RDNA3) GPU: the RX 7000 kernels (" + osr::u8::text(g.filename()) + ") are not installed");
+// RDNA3 / RDNA2: the kernel folder holding that set (data_dir as given when it is one, else opensr-gfx11 / opensr-gfx103
+// beside it)
+fs::path family_dir(const fs::path& d, int fam) {
+    const bool r2 = fam == 2;
+    if (r2 ? rdna2_set(d) : rdna3_set(d)) return d;
+    const fs::path g = d.parent_path() / (d.filename().wstring() + (r2 ? L"-gfx103" : L"-gfx11"));
+    if (!(r2 ? rdna2_set(g) : rdna3_set(g)))
+        throw std::invalid_argument(std::string(r2 ? "RX 6000 (RDNA2) GPU: the RX 6000 kernels (" : "RX 7000 (RDNA3) GPU: the RX 7000 kernels (") +
+                                    osr::u8::text(g.filename()) + ") are not installed");
     return g;
 }
 
@@ -216,36 +226,40 @@ void OsrContext::create(const OsrCreateInfo& ci) {
 
     auto t0 = std::chrono::steady_clock::now();
     LUID luid = dev->GetAdapterLuid();
-    // Under vkd3d-proton the game's D3D12 device exposes the Vulkan device underneath; the real AMD identity is read
-    // from the Windows device registry, because DXGI / D3DKMT / Vulkan properties can be spoofed by the GPU spoofer.
-    const bool vk_interop = vk_interop_available(dev);
-    const AdapterInfo ad = vk_interop ? real_adapter_info(cache) : adapter_info(&luid, cache);
-    if (!ad.ok) throw std::runtime_error(vk_interop ? "the Windows device registry has no AMD adapter entry" : "DXGI: the device's adapter was not found");
+    const AdapterInfo ad = adapter_info(&luid, cache);
+    if (!ad.ok) throw std::runtime_error("DXGI: the device's adapter was not found");
     if (ad.vendor != 0x1002) throw std::invalid_argument("GPU " + ad.name + " is not an AMD Radeon");
     gpu_name = ad.name;
     std::string e;
     gpu = std::make_unique<D3dGpu>();
-    if (!gpu->init(dev, &vkc, ad.cache, e)) throw std::invalid_argument(vk_interop ? "Vulkan path: " + e : "D3D12 path: " + e);
-    if (gpu->vulkan()) {
-        if (ad.arch == 1) {
-            spv = rdna3_dir(spv);
-            log("RX 7000 (RDNA3) GPU on Vulkan/vkd3d-proton: kernels from %s", osr::u8::text(spv).c_str());
-        } else if (ad.arch == 2) {
-            log("RX 9000 (RDNA4) GPU on Vulkan/vkd3d-proton: kernels from %s", osr::u8::text(spv).c_str());
-        } else {
-            char id[16];
-            snprintf(id, sizeof id, "%04x", ad.device_id);
-            throw std::invalid_argument("GPU " + gpu_name + " (PCI 1002:" + id + ") is not an RX 9000 (RDNA4) or RX 7000 (RDNA3): OpenSR runs on those only");
-        }
-        rdna3 = rdna3_set(spv);
-    } else {
-        if (gpu_family(gpu->elf_of(osr::u8::text(spv / L"osr_pack.spv"), 32), gpu_name)) {   // the ELF the context loads anyway
-            spv = rdna3_dir(spv);
-            log("RX 7000 (RDNA3) GPU: kernels from %s", osr::u8::text(spv).c_str());
-        }
-        rdna3 = rdna3_set(spv);
+    if (!gpu->init(dev, &vkc, ad.cache, e)) throw std::invalid_argument("D3D12 path: " + e);
+    // without the AMD D3D12 driver (Linux through Proton) the kernels run on the Vulkan executor, which also gives the
+    // GPU family (RADV has no pipeline ELF)
+    const bool no_ext = !gpu->amd_ext();
+    if (no_ext) {
+        log("no AMD D3D12 driver extension: Vulkan executor");
+        if (!gpu->init_vk(osr::u8::text(spv / L"osr_pack.spv"), [this](const char* s) { log("%s", s); }, e))
+            throw std::runtime_error("Vulkan executor: " + e);
     }
+    if (const int fam = no_ext ? gpu->vk_family() : gpu_family(gpu->elf_of(osr::u8::text(spv / L"osr_pack.spv"), 32), gpu_name); fam != 4) {   // the ELF the context loads anyway
+        spv = family_dir(spv, fam);
+        log("%s GPU: kernels from %s", fam == 2 ? "RX 6000 (RDNA2)" : "RX 7000 (RDNA3)", osr::u8::text(spv).c_str());
+    } else if (rdna3_set(spv) && !fs::exists(spv / L"lds.txt")) {   // the layout-free test set runs anywhere
+        throw std::invalid_argument("RX 9000 (RDNA4) GPU: " + osr::u8::text(spv) + " holds the RX 7000 (RDNA3) kernels, which give wrong output here");
+    }
+    rdna3 = rdna3_set(spv);
+    rdna2 = rdna2_set(spv);
     if (!ci.dlss_path || !*ci.dlss_path) throw std::invalid_argument("no nvngx_dlss.dll given (the weights come from it)");
+    // RX 6000: its D3D12 driver does not run our pipeline ELFs (a kit 2 dispatch hung the GPU), the kernels go to a
+    // Vulkan device of the same adapter (gpu.hpp VkExec). Tests: OSR_VK_EXEC=1 does the same on any GPU; the RX 6000
+    // set forced on another GPU (OSR_FORCE_RDNA2=1) stays on D3D12 without it
+    const char* vx = getenv("OSR_VK_EXEC");
+    const char* forced = getenv("OSR_FORCE_RDNA2");
+    if (!no_ext && ((rdna2 && !(forced && !strcmp(forced, "1"))) || (vx && !strcmp(vx, "1")))) {
+        log("Vulkan executor (%s)", vx && !strcmp(vx, "1") ? "OSR_VK_EXEC=1" : "RX 6000");
+        if (!gpu->init_vk(osr::u8::text(spv / L"osr_pack.spv"), [this](const char* s) { log("%s", s); }, e))
+            throw std::runtime_error("Vulkan executor: " + e);
+    }
 
     // common buffers: ingested inputs, output
     const uint64_t R = uint64_t(mw) * mh;
@@ -253,9 +267,9 @@ void OsrContext::create(const OsrCreateInfo& ci) {
     mk("color", R * 8), mk("depth", R * 4), mk("mv", RM * 8), mk("expo", 256);
     mk("out", uint64_t(opitch) * oh * 8);
     prm = gpu->create_upload(uint64_t(D3dGpu::kSlots) * kSlotBytes);
-    rgba16f_uav_ok = gpu->uav_store_supported(DXGI_FORMAT_R16G16B16A16_FLOAT);
-    rgb9e5_uav_ok = gpu->uav_store_supported(DXGI_FORMAT_R9G9B9E5_SHAREDEXP);
-    if (model->views(flags)) {   // inputs and output through views of the game's textures, the copies as the reserve
+    rgba16f_uav_ok = probe_typed_uav_store(dev, DXGI_FORMAT_R16G16B16A16_FLOAT);
+    rgb9e5_uav_ok = probe_typed_uav_store(dev, DXGI_FORMAT_R9G9B9E5_SHAREDEXP);
+    if (!gpu->vk() && model->views(flags)) {   // inputs and output through views of the game's textures, the copies as the reserve
         std::string why, swhy;
         if (const char* ev = getenv("OSR_DIRECT"); ev && !strcmp(ev, "0")) {
             why = "turned off (OSR_DIRECT=0)";
@@ -307,16 +321,10 @@ void OsrContext::create(const OsrCreateInfo& ci) {
     info.preset = ci.preset;
     info.backend = OSR_BACKEND_D3D12;
     info.network_width = nw, info.network_height = nh;
-    snprintf(info.message, sizeof info.message, "ready on %s (%s, preset %s)%s", gpu_name.c_str(),
-             gpu->vulkan() ? "Vulkan/vkd3d" : "D3D12", pname,
+    snprintf(info.message, sizeof info.message, "ready on %s (%s, preset %s)%s", gpu_name.c_str(), gpu->vk() ? "D3D12 + Vulkan" : "D3D12", pname,
              weights_by_content ? ", weights found by content (other build of 310.9.16)" : "");
-    uint64_t vdev = 0, vhost = 0;
-    char vk_mem[128] = {};
-    if (gpu->buffer_usage(vdev, vhost))
-        snprintf(vk_mem, sizeof vk_mem, ", OpenSR buffers %.1f MiB (VRAM %.1f, host %.1f)",
-                 double(vdev + vhost) / 1048576.0, double(vdev) / 1048576.0, double(vhost) / 1048576.0);
-    log("ready: %s, network %ux%u, pipelines %u cached / %u built%s, upload_submits=%u%s, %.0f ms", gpu_name.c_str(), nw, nh, gpu->cache_hits(), gpu->cache_misses(),
-        (vkc || gpu->vulkan()) ? "" : ", no Vulkan device", gpu->upload_submits(), vk_mem, ms);
+    log("ready: %s, network %ux%u, pipelines %u cached / %u built%s, upload_submits=%u, %.0f ms", gpu_name.c_str(), nw, nh, gpu->cache_hits(), gpu->cache_misses(),
+        vkc ? "" : ", no Vulkan device", gpu->upload_submits(), ms);
 }
 
 void OsrContext::ingest(const OsrTexture& t, const char* raw, const char* dst, int mode, uint32_t w, uint32_t h, float scale) {
@@ -702,12 +710,9 @@ static bool valid_uav_transition_state(uint32_t st) {
 // This frame's views: all inputs the model reads must have one (else everything goes through the copies); the output
 // is stored in place when the device supports TYPED_UNORDERED_ACCESS_VIEW | UAV_TYPED_STORE for its format and the
 // resource allows UAV on a single 2D subresource in a valid transitionable state with no input alias.
-void OsrContext::plan_views(const OsrFrame& fr, std::vector<D3D12_RESOURCE_BARRIER>& back) {
+uint32_t OsrContext::plan_views(const OsrFrame& fr, D3D12_RESOURCE_BARRIER* back) {
     direct_in = direct_out = false;
-    if (!views_ok) return;
-    // The Vulkan backend's views path (OSR_VK_VIEWS=1) does not record D3D12 barriers into the game's list; the
-    // resource states are already set by the ASI before Evaluate and layouts are queried through vkd3d-proton.
-    if (gpu->vulkan()) return;
+    if (!views_ok) return 0;
     bool vin = model->views_in(flags);
     const OsrTexture* in[3] = {&fr.color, model->needs_depth(flags) ? &fr.depth : nullptr, &fr.motion};
     DXGI_FORMAT vf[3] = {};
@@ -717,20 +722,21 @@ void OsrContext::plan_views(const OsrFrame& fr, std::vector<D3D12_RESOURCE_BARRI
         const D3D12_RESOURCE_DESC d = r->GetDesc();
         if (d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || d.SampleDesc.Count != 1 || (d.Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE) ||
             !(vf[i] = view_format(d.Format, i))) {
-            if (!model->views_out_alone()) return;
+            if (!model->views_out_alone()) return 0;
             vin = false;
         }
     }
     if (!vin) in[0] = in[1] = in[2] = nullptr;
-    std::vector<D3D12_RESOURCE_BARRIER> to;
+    D3D12_RESOURCE_BARRIER to[4];
+    uint32_t count = 0;
     auto move = [&](ID3D12Resource* r, uint32_t st, D3D12_RESOURCE_STATES want) {
-        for (auto& x : to)
-            if (x.Transition.pResource == r) return;
+        for (uint32_t i = 0; i < count; ++i)
+            if (to[i].Transition.pResource == r) return;
         D3D12_RESOURCE_BARRIER x{D3D12_RESOURCE_BARRIER_TYPE_TRANSITION};
         x.Transition = {r, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATES(st), want};
-        to.push_back(x);
+        to[count] = x;
         std::swap(x.Transition.StateBefore, x.Transition.StateAfter);
-        back.push_back(x);
+        back[count++] = x;
     };
     for (int i = 0; i < 3; ++i) {
         if (!in[i]) continue;
@@ -757,7 +763,8 @@ void OsrContext::plan_views(const OsrFrame& fr, std::vector<D3D12_RESOURCE_BARRI
         if (fr.output.state != D3D12_RESOURCE_STATE_UNORDERED_ACCESS) move(out, fr.output.state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         direct_out = true;
     }
-    if (!to.empty()) gpu->list()->ResourceBarrier(UINT(to.size()), to.data());
+    if (count) gpu->list()->ResourceBarrier(count, to);
+    return count;
 }
 
 void OsrContext::evaluate(const OsrFrame& fr, ID3D12GraphicsCommandList* cl) {
@@ -778,9 +785,9 @@ void OsrContext::evaluate(const OsrFrame& fr, ID3D12GraphicsCommandList* cl) {
                                  std::tuple{&fr.output, "output", ow, oh}}) {
         if (!t->resource) continue;
         const D3D12_RESOURCE_DESC d = static_cast<ID3D12Resource*>(t->resource)->GetDesc();
-        // an exposure format the ingest does not read would fail the frame after the views' state moves were recorded
-        if (t == &fr.exposure && fmt_of(d.Format) == F_NONE)
-            throw std::invalid_argument("exposure texture format " + std::to_string(int(d.Format)) + " not supported");
+        // an input format the ingest does not read would fail the frame after the views' state moves were recorded
+        if (t != &fr.output && (t != &fr.depth || model->needs_depth(flags)) && fmt_of(d.Format) == F_NONE)
+            throw std::invalid_argument(std::string(name) + " texture format " + std::to_string(int(d.Format)) + " not supported");
         if (uint64_t(t->x) + w > d.Width || uint64_t(t->y) + h > d.Height)
             throw std::invalid_argument(std::string(name) + ": " + std::to_string(w) + "x" + std::to_string(h) + " at " + std::to_string(t->x) + "," +
                                         std::to_string(t->y) + " does not fit the " + std::to_string(d.Width) + "x" + std::to_string(d.Height) + " texture");
@@ -790,7 +797,7 @@ void OsrContext::evaluate(const OsrFrame& fr, ID3D12GraphicsCommandList* cl) {
 
     // timings of the frame recorded kSlots - 1 ago (resolved into its slot by then)
     if (frames >= D3dGpu::kSlots - 1) {
-        std::vector<uint64_t> ts(5);
+        std::array<uint64_t, 5> ts{};
         if (gpu->read_stamps(uint32_t((frames + 1) % D3dGpu::kSlots), ts)) {
             const double f = 1000.0 / double(gpu->timestamp_frequency());
             const double tot = double(ts[4] - ts[0]) * f;
@@ -799,54 +806,53 @@ void OsrContext::evaluate(const OsrFrame& fr, ID3D12GraphicsCommandList* cl) {
             for (int i = 0; i < 4; ++i) parts_sum[i] += double(ts[i + 1] - ts[i]) * f;
             info.gpu_ms_average = float(ms_sum / ms_n);
             for (int i = 0; i < 4; ++i) info.gpu_ms_parts[i] = float(parts_sum[i] / ms_n);
-            if (ms_n == 120 || ms_n % 600 == 0) {
-                uint64_t vdev = 0, vhost = 0;
-                char mem[80] = {};
-                if (gpu->buffer_usage(vdev, vhost))
-                    snprintf(mem, sizeof mem, ", buffers %.1f MiB", double(vdev + vhost) / 1048576.0);
-                log("gpu %.3f ms per frame (copies + conversion %.3f, input %.3f, network %.3f, output %.3f), %u frames%s", info.gpu_ms_average,
-                    info.gpu_ms_parts[0], info.gpu_ms_parts[1], info.gpu_ms_parts[2], info.gpu_ms_parts[3], ms_n, mem);
-            }
+            if (ms_n == 120 || ms_n % 600 == 0)
+                log("gpu %.3f ms per frame (copies + conversion %.3f, input %.3f, network %.3f, output %.3f), %u frames", info.gpu_ms_average,
+                    info.gpu_ms_parts[0], info.gpu_ms_parts[1], info.gpu_ms_parts[2], info.gpu_ms_parts[3], ms_n);
         }
     }
 
+    // the Vulkan executor cuts the list at the hand-over: a list whose state is not known yet (reset before the hooks
+    // were in) passes this frame through, its output not written
+    if (std::string why; !gpu->can_cut(cl, why)) {
+        if (++skipped <= 8 || !(skipped & (skipped - 1))) log("frame %llu skipped, output not written (%llu so far): %s", (unsigned long long)frames, (unsigned long long)skipped, why.c_str());
+        return;
+    }
+    model->stats(*this);
     gpu->bind(cl, slot);
-    gpu->stamp();
-    std::vector<D3D12_RESOURCE_BARRIER> back;
-    plan_views(fr, back);
-    if (const int path = views_ok ? 1 + int(direct_in) + 2 * int(direct_out) : 0; path != last_path) {
-        if (views_ok) log("frame %llu: inputs %s, output %s", (unsigned long long)frames, direct_in ? "through views" : "copied",
-                          direct_out ? "stored in place" : "copied");
-        last_path = path;
-    }
-    if (!direct_in) {
-        ingest(fr.color, "raw_color", "color", 0, rw, rh);
-        if (fr.depth.resource) ingest(fr.depth, "raw_depth", "depth", 1, rw, rh);
-        if (flags & OSR_CREATE_MV_LOW_RES) ingest(fr.motion, "raw_mv", "mv", 2, rw, rh);
-        else ingest(fr.motion, "raw_mv", "mv", 2, ow, oh);
-    }
-    if (model->needs_host_exposure()) {
-        const float pre = fr.pre_exposure != 0 ? fr.pre_exposure : 1.0f, es = fr.exposure_scale != 0 ? fr.exposure_scale : 1.0f;
-        ingest(fr.exposure, "raw_expo", "expo", 3, 1, 1, es / pre);
-    }
-    gpu->stamp();
-    ofmt = fo, out_packed = false;
-    raw_out_addr = 0;
-    raw_out_res = nullptr;
-    if (!direct_out && fo != F_RGBA16F) {
-        ensure("raw_out", uint64_t(pitch_of(ow, fo)) * oh);
-        const Buffer& bro = B("raw_out");
-        raw_out_addr = bro.addr;
-        raw_out_res = static_cast<ID3D12Resource*>(bro.res);
-    }
-    model->evaluate(*this, fr, reset, slot);   // two stamps inside (after its input stage, after its network)
-    if (direct_out) {
-        gpu->barrier();   // the stores done before the game's next use, whatever its state
-    } else if (fo == F_RGBA16F) {
-        gpu->copy_buffer_to_texture(B("out"), opitch * 8, out_tex, fr.output.state, ow, oh, fr.output.x, fr.output.y);
-    } else {
+    D3D12_RESOURCE_BARRIER back[4];
+    uint32_t back_count = 0;
+    try {
+        gpu->stamp();
+        back_count = plan_views(fr, back);
+        if (const int path = views_ok ? 1 + int(direct_in) + 2 * int(direct_out) : 0; path != last_path) {
+            if (views_ok) log("frame %llu: inputs %s, output %s", (unsigned long long)frames, direct_in ? "through views" : "copied",
+                              direct_out ? "stored in place" : "copied");
+            last_path = path;
+        }
+        if (!direct_in) {
+            ingest(fr.color, "raw_color", "color", 0, rw, rh);
+            if (fr.depth.resource) ingest(fr.depth, "raw_depth", "depth", 1, rw, rh);
+            if (flags & OSR_CREATE_MV_LOW_RES) ingest(fr.motion, "raw_mv", "mv", 2, rw, rh);
+            else ingest(fr.motion, "raw_mv", "mv", 2, ow, oh);
+        }
+        if (model->needs_host_exposure()) {
+            const float pre = fr.pre_exposure != 0 ? fr.pre_exposure : 1.0f, es = fr.exposure_scale != 0 ? fr.exposure_scale : 1.0f;
+            ingest(fr.exposure, "raw_expo", "expo", 3, 1, 1, es / pre);
+        }
+        gpu->stamp();
+        ofmt = fo, out_packed = false;
+        raw_out_addr = 0;
+        raw_out_res = nullptr;
+        if (!direct_out && fo != F_RGBA16F) {
+            ensure("raw_out", uint64_t(pitch_of(ow, fo)) * oh);
+            const Buffer& bro = B("raw_out");
+            raw_out_addr = bro.addr;
+            raw_out_res = static_cast<ID3D12Resource*>(bro.res);
+        }
+        model->evaluate(*this, fr, reset, slot);   // two stamps inside (after its input stage, after its network)
         const uint32_t pitch = pitch_of(ow, fo);
-        if (!out_packed) {
+        if (!direct_out && fo != F_RGBA16F && !out_packed) {
             const Buffer& bo = B("out");
             const Buffer& bro = B("raw_out");
             ID3D12Resource* r_in[1] = {static_cast<ID3D12Resource*>(bo.res)};
@@ -854,9 +860,21 @@ void OsrContext::evaluate(const OsrFrame& fr, ID3D12GraphicsCommandList* cl) {
             const PC pc = PC().a(bo).a(bro).u(pitch).i(int(ow)).i(int(oh)).i(int(opitch)).i(int(fo));
             gpu->dispatch_tracked(K("osr_pack"), pc.b, pc.n, gdiv(ow, 16), gdiv(oh, 16), 1, r_in, 1, r_out, 1);
         }
-        gpu->copy_buffer_to_texture(B("raw_out"), pitch, out_tex, fr.output.state, ow, oh, fr.output.x, fr.output.y);
+
+        gpu->handover();   // Vulkan executor: the kernels end here, the rest of the list runs after them
+        if (direct_out) {
+            gpu->barrier();   // the stores done before the game's next use, whatever its state
+        } else if (fo == F_RGBA16F) {
+            gpu->copy_buffer_to_texture(B("out"), opitch * 8, out_tex, fr.output.state, ow, oh, fr.output.x, fr.output.y);
+        } else {
+            gpu->copy_buffer_to_texture(B("raw_out"), pitch, out_tex, fr.output.state, ow, oh, fr.output.x, fr.output.y);
+        }
+    } catch (...) {   // the game's list gets its textures' states back before the error goes out
+        if (back_count) cl->ResourceBarrier(back_count, back);
+        gpu->unbind();
+        throw;
     }
-    if (!back.empty()) cl->ResourceBarrier(UINT(back.size()), back.data());
+    if (back_count) cl->ResourceBarrier(back_count, back);
     gpu->stamp();
     gpu->unbind();
     ++frames;
@@ -889,44 +907,26 @@ template <class F> int32_t guarded(OsrContext* c, F&& f) {
 
 int32_t api_check(const void* luid, const wchar_t* dlss) {
     return guarded(nullptr, [&] {
-        // Real identity from the Windows device registry first: on Wine/Proton the game's DXGI/Vulkan descriptions may
-        // be spoofed, and the Vulkan backend never asks for an AMD pipeline ELF (RADV does not expose one).
-        const AdapterInfo real = real_adapter_info(default_cache());
-        if (real.ok) {
-            if (real.vendor != 0x1002) throw std::invalid_argument("GPU " + real.name + " is not an AMD Radeon");
-            const fs::path spv_base = resolve_spv_dir(module_dir());
-            if (real.arch == 1) rdna3_dir(spv_base);
-            else if (real.arch == 2) {
-                if (!fs::exists(spv_base / L"osr_pack.spv")) throw std::invalid_argument("OpenSR kernels are not installed");
-            } else {
-                char id[16];
-                snprintf(id, sizeof id, "%04x", real.device_id);
-                throw std::invalid_argument("GPU " + real.name + " (PCI 1002:" + id +
-                                            ") is not an RX 9000 (RDNA4) or RX 7000 (RDNA3): OpenSR runs on those only");
-            }
-            if (dlss && *dlss) {
-                Blob b;
-                std::string l;
-                load_k_blob(dlss, b, l, default_cache());
-            }
-            return;
-        }
         // a warm ELF cache answers without a Vulkan device (the cached osr_pack ELF carries the gfx target)
         const AdapterInfo ad = adapter_info(luid, default_cache());
         if (ad.ok && ad.vendor != 0x1002) throw std::invalid_argument("GPU " + ad.name + " is not an AMD Radeon");
         const fs::path spv_base = resolve_spv_dir(module_dir());
         const std::string pack = osr::u8::text(spv_base / L"osr_pack.spv");
-        std::vector<uint8_t> elf = ad.ok ? cached_elf(ad.cache, pack, 32) : std::vector<uint8_t>();
-        std::string name = ad.name;
-        if (elf.empty()) {
-            VkCompiler vc;
-            std::string e;
-            if (!vc.init(static_cast<const uint8_t*>(luid), e)) throw std::runtime_error("Vulkan: " + e);
-            elf = vc.pipeline_elf(pack, 32);
-            name = vc.name;
-            if (ad.ok && !elf.empty()) store_elf(ad.cache, pack, 32, elf);
+        const bool wine = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
+        if (!fs::exists(spv_base / L"osr_pack.spv")) throw std::invalid_argument("OpenSR shaders not installed: " + pack);
+        if (!wine) {
+            std::vector<uint8_t> elf = ad.ok ? cached_elf(ad.cache, pack, 32) : std::vector<uint8_t>();
+            std::string name = ad.name;
+            if (elf.empty()) {
+                VkCompiler vc;
+                std::string e;
+                if (!vc.init(static_cast<const uint8_t*>(luid), e)) throw std::runtime_error("Vulkan: " + e);
+                elf = vc.pipeline_elf(pack, 32);
+                name = vc.name;
+                if (ad.ok && !elf.empty()) store_elf(ad.cache, pack, 32, elf);
+            }
+            if (const int fam = gpu_family(elf, name); fam != 4) family_dir(spv_base, fam);
         }
-        if (gpu_family(elf, name)) rdna3_dir(spv_base);
         if (dlss && *dlss) {
             Blob b;
             std::string l;

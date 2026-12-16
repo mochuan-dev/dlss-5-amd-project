@@ -78,8 +78,9 @@ pool_run "$cxx" "${common_cxx[@]}" -c runtime/src/runtime.cpp -o "$out/rt_runtim
 pool_run "$cxx" "${common_cxx[@]}" -c runtime/src/model_k.cpp -o "$out/rt_model_k.o"
 pool_run "$cxx" "${common_cxx[@]}" -c runtime/src/model_rrl.cpp -o "$out/rt_model_rrl.o"
 pool_run "$cxx" "${common_cxx[@]}" -c runtime/src/d3d12.cpp -o "$out/rt_d3d12.o"
-pool_run "$cxx" "${common_cxx[@]}" -c runtime/src/vk_d3d12.cpp -o "$out/rt_vk_d3d12.o"
 pool_run "$cxx" "${common_cxx[@]}" -c runtime/src/vkc.cpp -o "$out/rt_vkc.o"
+pool_run "$cxx" "${common_cxx[@]}" -c runtime/src/vkexec.cpp -o "$out/rt_vkexec.o"
+pool_run "$cxx" "${common_cxx[@]}" -c runtime/src/split.cpp -o "$out/rt_split.o"
 pool_run "$cxx" "${common_cxx[@]}" -c runtime/src/weights.cpp -o "$out/rt_weights.o"
 pool_run "$cxx" "${common_cxx[@]}" -c runtime/src/weights_rrl.cpp -o "$out/rt_weights_rrl.o"
 pool_run "$cxx" "${common_cxx[@]}" -c runtime/src/dll_find.cpp -o "$out/rt_dll_find.o"
@@ -99,8 +100,9 @@ fi
 pool_wait
 
 objs=("$out/osr_asi_main.o" "$out/osr_opti_plugin.o"
-      "$out/rt_runtime.o" "$out/rt_model_k.o" "$out/rt_model_rrl.o" "$out/rt_d3d12.o" "$out/rt_vk_d3d12.o"
+      "$out/rt_runtime.o" "$out/rt_model_k.o" "$out/rt_model_rrl.o" "$out/rt_d3d12.o"
       "$out/rt_vkc.o" "$out/rt_weights.o" "$out/rt_weights_rrl.o" "$out/rt_dll_find.o"
+      "$out/rt_vkexec.o" "$out/rt_split.o"
       "$out/mh_hook.o" "$out/mh_trampoline.o" "$out/mh_buffer.o" "$out/mh_hde.o")
 
 ldflags=(-ld3d12 -ldxgi -lole32 -lshell32 -luuid -lbcrypt -lversion -lgdi32 -static -static-libgcc -static-libstdc++)
@@ -126,8 +128,9 @@ rm -f "$out/opensr-amd.debug"
 
 if [[ -f "$out/test_opensr_units.o" ]]; then
     test_objs=("$out/test_opensr_units.o"
-               "$out/rt_runtime.o" "$out/rt_model_k.o" "$out/rt_model_rrl.o" "$out/rt_d3d12.o" "$out/rt_vk_d3d12.o"
-               "$out/rt_vkc.o" "$out/rt_weights.o" "$out/rt_weights_rrl.o" "$out/rt_dll_find.o")
+               "$out/rt_runtime.o" "$out/rt_model_k.o" "$out/rt_model_rrl.o" "$out/rt_d3d12.o"
+               "$out/rt_vkc.o" "$out/rt_weights.o" "$out/rt_weights_rrl.o" "$out/rt_dll_find.o"
+               "$out/rt_vkexec.o" "$out/rt_split.o")
     mkdir -p -- "$out/test_vk_lazy"
     bash asi/build/vulkan_lazy.sh "$out/test_vk_lazy" "$cxx" -std=c++20 -O2 "${test_objs[@]}" "${ldflags[@]}" >/dev/null
     "$cxx" -std=c++20 -O2 "${test_objs[@]}" "$out/test_vk_lazy/vulkan_lazy_s.o" "$out/test_vk_lazy/vulkan_lazy_c.o" \
@@ -140,8 +143,9 @@ if [[ -f "$out/test_optiscaler_harness.o" ]]; then
 fi
 if [[ -f "$out/test_stage_b.o" ]]; then
     sb_objs=("$out/test_stage_b.o"
-             "$out/rt_runtime.o" "$out/rt_model_k.o" "$out/rt_model_rrl.o" "$out/rt_d3d12.o" "$out/rt_vk_d3d12.o"
-             "$out/rt_vkc.o" "$out/rt_weights.o" "$out/rt_weights_rrl.o" "$out/rt_dll_find.o")
+             "$out/rt_runtime.o" "$out/rt_model_k.o" "$out/rt_model_rrl.o" "$out/rt_d3d12.o"
+             "$out/rt_vkc.o" "$out/rt_weights.o" "$out/rt_weights_rrl.o" "$out/rt_dll_find.o"
+             "$out/rt_vkexec.o" "$out/rt_split.o")
     mkdir -p -- "$out/test_vk_lazy"
     bash asi/build/vulkan_lazy.sh "$out/test_vk_lazy" "$cxx" -std=c++20 -O2 "${sb_objs[@]}" "${ldflags[@]}" >/dev/null
     "$cxx" -std=c++20 -O2 "${sb_objs[@]}" "$out/test_vk_lazy/vulkan_lazy_s.o" "$out/test_vk_lazy/vulkan_lazy_c.o" \
@@ -150,10 +154,12 @@ fi
 
 echo "[4/4] Compiling SPIR-V shaders & staging self-contained package..."
 python3 asi/build/build_shaders.py "$glslang" . "$stage/opensr-amd/shaders" --jobs "$jobs" --prune
+python3 -I tools/fp8_mix_check.py "$stage/opensr-amd/shaders"
 mkdir -p -- "$stage/opensr-amd/shaders/aco"
 cp -- runtime/aco/aco.txt "$stage/opensr-amd/shaders/aco/aco.txt"
 if [[ "${OPENSR_BUILD_GFX11:-1}" == "1" ]]; then
     python3 asi/build/build_shaders.py "$glslang" . "$stage/opensr-amd/shaders-gfx11" --gfx11 --jobs "$jobs" --prune
+    python3 -I tools/fp8_mix_check.py "$stage/opensr-amd/shaders-gfx11"
     mkdir -p -- "$stage/opensr-amd/shaders-gfx11/aco"
     cp -- runtime/aco/aco.txt "$stage/opensr-amd/shaders-gfx11/aco/aco.txt"
 fi
@@ -172,6 +178,7 @@ cp -- LICENSE "$stage/opensr-amd/OpenSR_LICENSE.txt"
 cp -- NOTICE "$stage/opensr-amd/OpenSR_NOTICE.txt"
 cp -- MIT-PERMISSION.md "$stage/opensr-amd/OpenSR_MIT-PERMISSION.md"
 cp -- THIRD_PARTY.md "$stage/opensr-amd/OpenSR_THIRD_PARTY.md"
+cp -- THEAUTOMATIC-PERMISSION.md "$stage/opensr-amd/OpenSR_THEAUTOMATIC_PERMISSION.md"
 cp -- asi/package/README_OpenSR.txt "$stage/README_OpenSR.txt"
 
 # Post-stage completeness checks for RDNA4 + RDNA3 (rdna3_dir() contract: shaders-gfx11/ + rdna3.txt) + i18n + legal assets
@@ -235,7 +242,7 @@ if [[ "${OPENSR_PACKAGE_ZIP:-0}" == "1" ]]; then
         if [[ "$exact_tag" == v* ]]; then
             pkg_name="OpenSR-${exact_tag}-OptiScaler"
         else
-            pkg_name="OpenSR-v0.1.0-${stamp}-OptiScaler"
+            pkg_name="OpenSR-v0.1.2-${stamp}-OptiScaler"
         fi
     fi
     mkdir -p -- dist
