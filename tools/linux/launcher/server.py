@@ -292,32 +292,14 @@ class App:
             if not path_ok_for_dll(dlssd):
                 raise ApiError(400, "dlssd_invalid", "Not an nvngx_dlssd.dll or .zip file: %s" % dlssd)
 
-        # Unified OptiScaler: HelixSR runtime (HLX DLSS + HLX FSR 4) + optional DLSS Enabler DLL
-        helixsr_dir = (body.get("helixsrDir") or "").strip() or None
-        if helixsr_dir:
-            helixsr_dir = os.path.expanduser(helixsr_dir)
+        # Unified OptiScaler: bundled OpenSR + optional DLSS Enabler DLL
         dlss_enabler = (body.get("dlssEnabler") or "").strip() or None
         if dlss_enabler:
             dlss_enabler = os.path.expanduser(dlss_enabler)
-        hs_params = {}
-        for key, (_ini_key, allowed) in addons.HELIXSR_PARAMS.items():
-            val = str(body.get(key) or "auto")
-            hs_params[key] = val if val in allowed else "auto"
         if route == "optiscaler":
-            if not self.pkg.has_helixsr:
-                raise ApiError(400, "helixsr_unavailable",
-                               "This package has no unified HelixSR OptiScaler (x86_64 package only).")
-            if not helixsr_dir:
-                auto = addons.find_helixsr_source(self.home)
-                if auto:
-                    helixsr_dir = auto["source"]
-            hs_info = addons.inspect_helixsr_source(helixsr_dir) if helixsr_dir else None
-            if not hs_info or not hs_info.get("ok"):
-                why = "; ".join((hs_info or {}).get("reasons") or []) or "HelixSR folder not set"
-                raise ApiError(400, "helixsr_required",
-                               "HelixSR runtime not ready (%s). Extract HelixSR 3.4.1, run helixsr-setup.sh once, "
-                               "then pick the HelixSR folder." % why)
-            helixsr_dir = hs_info["source"]
+            if not self.pkg.has_opensr:
+                raise ApiError(400, "opensr_unavailable",
+                               "This package does not bundle OpenSR (x86_64 package only).")
             if dlss_enabler and not (Path(dlss_enabler).is_file() and dlss_enabler.lower().endswith(".dll")):
                 raise ApiError(400, "enabler_invalid",
                                "Not a dlss-enabler-headless.dll file: %s" % dlss_enabler)
@@ -325,8 +307,8 @@ class App:
             if dlss_enabler:
                 raise ApiError(400, "upscaler_unavailable",
                                "Upscaling options are only available on the OptiScaler route.")
-            helixsr_dir, dlss_enabler = None, None
-        upscale_opts = {"helixsrDir": helixsr_dir, "dlssEnabler": dlss_enabler, **hs_params}
+            dlss_enabler = None
+        upscale_opts = {"dlssEnabler": dlss_enabler}
 
         active_lang = (self.state.snapshot().get("settings", {}).get("lang") or default_lang())
         post_step = None
@@ -550,7 +532,6 @@ class App:
             "desktopInstalled": d_path.exists(),
             "busy": self.jobs.busy(),
             "home": str(self.home),
-            "helixsrAuto": addons.find_helixsr_source(self.home) or {},
             "stateFile": str(self.state.path),
         }
 
@@ -965,17 +946,6 @@ class Handler(BaseHTTPRequestHandler):
         res["places"] = self.app.places()
         return res
 
-    def api_helixsr(self, q, b):
-        path = (q.get("path") or [""])[0].strip()
-        if path:
-            info = addons.inspect_helixsr_source(os.path.expanduser(path))
-        else:
-            info = addons.find_helixsr_source(self.app.home) or {
-                "ok": False, "source": None, "dir": None, "dll": None, "built": False,
-                "presetK": False, "fg": False, "hlxfsr4": None, "reasons": ["HelixSR folder not found"],
-            }
-        return {"ok": True, "info": info, "available": self.app.pkg.has_helixsr}
-
     def api_install(self, q, b):
         return self.app.start_install(b)
 
@@ -1138,7 +1108,6 @@ ROUTES = {
     ("GET", "/api/game"): Handler.api_game,
     ("GET", "/api/art"): Handler.api_art,
     ("GET", "/api/browse"): Handler.api_browse,
-    ("GET", "/api/helixsr"): Handler.api_helixsr,
     ("GET", "/api/preset/export"): Handler.api_preset_export,
     ("GET", "/api/job"): Handler.api_job,
     ("GET", "/api/events"): Handler.api_events,

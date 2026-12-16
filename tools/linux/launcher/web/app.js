@@ -50,15 +50,12 @@ const STR = {
     o_model_d: 'All four networks are installed and switchable in game (Ctrl+F11). This sets the one the game starts with.',
     m_CC_SMALL_FP8: 'Small Standard — CC_SMALL_FP8', m_CC_SMALL_FP8_OPTIMIZED: 'Small Optimized — CC_SMALL_FP8_OPTIMIZED (Recommended)',
     m_CC_SILVER_AARDWOLD: 'Silver Standard — CC_SILVER_AARDWOLD', m_CC_SILVER_AARDWOLD_OPTIMIZED: 'Silver Optimized — CC_SILVER_AARDWOLD_OPTIMIZED (Recommended)',
-    sec_upscale: 'Unified OptiScaler (HelixSR)',
-    o_upscaler: 'Unified OptiScaler',
-    o_unified_d: 'One OptiScaler for everything (official OptiScaler nightly + plugins, stock menu): HLX DLSS and HLX DLSS Preset K and HLX FSR 4 from your HelixSR runtime, plus AMD FSR, Intel XeSS, NR, OtterRR, CameraFilters and OptiPatcher. In game press Insert: pick HLX DLSS / HLX DLSS Preset K / HLX FSR 4 in the Upscaler list, use the OtterRR tab and Frame Generation; press End to adjust NR.',
-    o_hsdir: 'HelixSR folder',
-    o_hsdir_d: 'Folder where HelixSR 3.4.1 was extracted and helixsr-setup.sh was run once (contains HelixSR/helixsr.dll). Its built runtime is copied into OptiScaler/custom providers at install time; built files stay on this PC and are not bundled.',
-    o_hsdir_ph: '/path/to/HelixSR-3.4.1',
-    hs_state_ok: 'Network built', hs_state_bad: 'Not ready', hs_has_pk: 'Preset K', hs_has_fg: 'Frame gen', hs_has_fsr4: 'HLX FSR 4', hs_yes: 'available', hs_no: 'missing',
-    o_hs_params: 'HelixSR settings', o_hs_int8: 'Speed boost (Int8)', o_hs_deep: 'DeepReuse', o_hs_wave: 'Wave size', o_hs_qf: 'QuickFlow',
-    fg_mult_auto: 'Auto',
+    sec_upscale: 'OptiScaler upscaling & frame generation',
+    o_upscaler: 'Unified OptiScaler + OpenSR',
+    o_unified_d: 'One OptiScaler for everything (official OptiScaler nightly + plugins, stock menu): OpenSR runs DLSS Super Resolution on AMD (RDNA4; experimental RDNA3/RDNA3.5), alongside AMD FSR, Intel XeSS, NR, OtterRR, CameraFilters and OptiPatcher. The default upscaler is FSR 4.1.2; in game press Insert: pick OpenSR K / L / M, FSR or XeSS in the Upscaler list, use the PLUGINS tabs (OpenSR, OtterRR) and Frame Generation; press End to adjust NR.',
+    o_opensr: 'OpenSR {ver} (DLSS Super Resolution, experimental)',
+    o_opensr_d: 'Deployed automatically at install: opensr-amd.asi + opensr-amd/ (RDNA4 shaders plus experimental RDNA3/RDNA3.5 shaders and language packs); the default upscaler is FSR 4.1.2 (Dx12Upscaler=ffx, UpscalerIndex=0) and the Upscaler list offers OpenSR K / L / M models. At runtime it loads nvngx_dlss.dll from the game folder or opensr-amd/ (K/L/M need 310.5.3+); no NVIDIA files are bundled, supply your own.',
+    opensr_ready: 'Bundled OpenSR {ver} · deployed automatically',
     o_xefg: 'XeFG multi-frame generation (2X–6X)',
     o_xefg_d: 'XeFGUnlock.asi is deployed automatically: it patches libxess_fg.dll in memory so XeFG is no longer limited to 2X on AMD cards. In game: Insert > Frame Generation, FG Output = XeFG, then freely pick any multiplier from 2X to 6X (Off / 2X / 3X / 4X / 5X / 6X).',
     xefg_ready: 'Unlocked: 2X–6X selectable in game',
@@ -66,8 +63,6 @@ const STR = {
     o_enabler_d: 'Rename the version.dll of DLSS Enabler 4.x (NexusMods) to dlss-enabler-headless.dll and pick it here; it is cached in this package and deployed to OptiScaler/. In game: Insert > Frame Generation, FG Input = DLSSG via Nvngx, FG Nvngx = Artur\'s DLSSG or Combo, multiplier 3X–6X (an optional alternative to XeFG above).',
     o_enabler_ph: '/path/to/dlss-enabler-headless.dll',
     enb_cached: 'DLSS Enabler DLL cached in this package', enb_none: 'No DLSS Enabler DLL imported yet (optional)',
-    e_helixsr_unavailable: 'HelixSR custom providers are only available in the x86_64 package.',
-    e_helixsr_required: 'HelixSR folder is not ready: pick a HelixSR 3.4.1 folder after running helixsr-setup.sh once.',
     e_enabler_invalid: 'That is not a .dll file (expected dlss-enabler-headless.dll).',
     e_upscaler_unavailable: 'Upscaling options are only available on the OptiScaler route.',
     fb_enabler: 'Choose dlss-enabler-headless.dll',
@@ -248,15 +243,12 @@ const STR = {
     o_model: '启动网络', o_model_d: '四个网络都会安装，游戏中可随时切换（Ctrl+F11）。此处仅设置游戏启动时使用的网络。',
     m_CC_SMALL_FP8: 'Small 原版 — CC_SMALL_FP8', m_CC_SMALL_FP8_OPTIMIZED: 'Small 优化版 — CC_SMALL_FP8_OPTIMIZED（推荐）',
     m_CC_SILVER_AARDWOLD: 'Silver 原版 — CC_SILVER_AARDWOLD', m_CC_SILVER_AARDWOLD_OPTIMIZED: 'Silver 优化版 — CC_SILVER_AARDWOLD_OPTIMIZED（推荐）',
-    sec_upscale: '统一 OptiScaler（HelixSR）',
-    o_upscaler: '统一 OptiScaler',
-    o_unified_d: '单个 OptiScaler 集成全部功能（官方 OptiScaler nightly + 插件，原版菜单界面）：来自你本机 HelixSR 的 HLX DLSS、HLX DLSS Preset K、HLX FSR 4，以及 AMD FSR、Intel XeSS、NR、OtterRR、CameraFilters、OptiPatcher。游戏内按 Insert：在 Upscaler 列表里选 HLX DLSS / HLX DLSS Preset K / HLX FSR 4，在 OtterRR 标签页里设置光线重建，在 Frame Generation 里选帧生成；按 End 调整 NR 参数。',
-    o_hsdir: 'HelixSR 目录',
-    o_hsdir_d: '解压 HelixSR 3.4.1 并运行过一次 helixsr-setup.sh 的目录（含 HelixSR/helixsr.dll）。安装时会把其中构建好的运行时复制进 OptiScaler/custom 自定义超分提供者目录；构建产物仅限本机，不随包分发。',
-    o_hsdir_ph: '/路径/HelixSR-3.4.1',
-    hs_state_ok: '网络已构建', hs_state_bad: '未就绪', hs_has_pk: 'Preset K', hs_has_fg: '帧生成', hs_has_fsr4: 'HLX FSR 4', hs_yes: '可用', hs_no: '缺失',
-    o_hs_params: 'HelixSR 参数', o_hs_int8: '加速（Int8）', o_hs_deep: 'DeepReuse', o_hs_wave: 'Wave size', o_hs_qf: 'QuickFlow',
-    fg_mult_auto: '自动',
+    sec_upscale: 'OptiScaler 超分与帧生成',
+    o_upscaler: '统一 OptiScaler + OpenSR',
+    o_unified_d: '单个 OptiScaler 集成全部功能（官方 OptiScaler nightly + 插件，原版菜单界面）：OpenSR 在 AMD 显卡上运行 DLSS 超级分辨率（RDNA4；实验性支持 RDNA3/RDNA3.5），另有 AMD FSR、Intel XeSS、NR、OtterRR、CameraFilters、OptiPatcher。默认超分为 AMD FSR 4.1.2；游戏内按 Insert：在 Upscaler 列表里选 OpenSR K / L / M、FSR 或 XeSS，在 PLUGINS 标签页（OpenSR / OtterRR）里设置，在 Frame Generation 里选帧生成；按 End 调整 NR 参数。',
+    o_opensr: 'OpenSR {ver}（DLSS 超级分辨率，实验性）',
+    o_opensr_d: '安装时自动部署 opensr-amd.asi 与 opensr-amd/（RDNA4 着色器 + 实验性 RDNA3/RDNA3.5 着色器与语言包）；默认超分设为 AMD FSR 4.1.2（Dx12Upscaler=ffx、UpscalerIndex=0），Upscaler 列表提供 OpenSR K / L / M 三个 DLSS 模型。运行时自动读取游戏自带或 opensr-amd/ 内的 nvngx_dlss.dll（K/L/M 需 310.5.3+）；包内不含 NVIDIA 文件，需你自行提供。',
+    opensr_ready: '已随包附带 OpenSR {ver} · 安装时自动部署',
     o_xefg: 'XeFG 多倍帧生成（2X–6X）',
     o_xefg_d: 'XeFGUnlock.asi 已随包自动部署：运行时在内存中给 libxess_fg.dll 打补丁，解除 A 卡 XeFG 只有 2X 的限制。游戏内 Insert → Frame Generation，FG Output 选 XeFG 后，倍率可在 2X / 3X / 4X / 5X / 6X 中自由选择。',
     xefg_ready: '已解锁：游戏内可选 2X–6X',
@@ -264,8 +256,6 @@ const STR = {
     o_enabler_d: '把 DLSS Enabler 4.x（NexusMods）的 version.dll 改名为 dlss-enabler-headless.dll 后在此选择；启动器会缓存到本包并部署到 OptiScaler/。游戏内：Insert → Frame Generation，FG Input 选 DLSSG via Nvngx，FG Nvngx 选 Artur\'s DLSSG 或 Combo，倍率 3X–6X（可选，XeFG 2X–6X 已可用，二者选其一）。',
     o_enabler_ph: '/路径/dlss-enabler-headless.dll',
     enb_cached: '已缓存 DLSS Enabler DLL', enb_none: '尚未导入 DLSS Enabler DLL（可选）',
-    e_helixsr_unavailable: 'HelixSR 自定义超分提供者仅在 x86_64 包中提供。',
-    e_helixsr_required: 'HelixSR 目录未就绪：请先运行一次 helixsr-setup.sh 并选择 HelixSR 3.4.1 目录。',
     e_enabler_invalid: '不是 .dll 文件（应为 dlss-enabler-headless.dll）。',
     e_upscaler_unavailable: '超分/帧生成选项仅在 OptiScaler 路线可用。',
     fb_enabler: '选择 dlss-enabler-headless.dll',
@@ -570,10 +560,7 @@ function formFor(g) {
       cameraFilters: defCameraFilters,
       openrrSpoof: c.openrrSpoof || st.openrrSpoof || 'auto',
       optipatcher: !!(p.optipatcher && (c.optipatcher !== undefined ? c.optipatcher : st.optipatcher)),
-      helixsrDir: c.helixsrDir || '',
       dlssEnabler: '',
-      hsInt8: c.hsInt8 || 'auto', hsDeepReuse: c.hsDeepReuse || 'auto',
-      hsWave: c.hsWave || 'auto', hsQuickFlow: c.hsQuickFlow || 'auto',
       presetId: (presets[0] && presets[0].id) || 'al-feibi-wuwa-hyperreal',
       dll: '', showDll: false,
       dlssd: '', showDlssd: false,
@@ -581,22 +568,6 @@ function formFor(g) {
     if (!MODELS.includes(S.forms[g.id].model)) S.forms[g.id].model = 'CC_SMALL_FP8_OPTIMIZED';
   }
   return S.forms[g.id];
-}
-
-function helixsrInfoFor(path) {
-  const cache = S.hsInfo || {};
-  if (path) return cache[path] || null;
-  if (cache[''] !== undefined) return cache[''];
-  if (S.info && S.info.helixsrAuto && S.info.helixsrAuto.ok) return S.info.helixsrAuto;
-  return null;
-}
-async function refreshHsInfo(path) {
-  try {
-    const r = await api('/api/helixsr' + (path ? '?path=' + encodeURIComponent(path) : ''));
-    S.hsInfo = S.hsInfo || {};
-    S.hsInfo[path || ''] = r.info || { ok: false, reasons: ['not found'] };
-    if (selected()) renderDetail();
-  } catch (e) { /* status is only a hint; install re-validates on the server */ }
 }
 
 function inferredLaunch(route) {
@@ -870,39 +841,19 @@ function renderDetail() {
         <div class="ctl"><button class="switch" role="switch" aria-checked="${!opti && f.lumenite}" data-act="lumenite" ${opti ? 'disabled' : ''}><span class="lbl">${esc(!opti && f.lumenite ? t('on') : t('off'))}</span><span class="track"><span class="knob"></span></span></button></div></div>
     </div>`;
 
-  // unified OptiScaler (HelixSR Scaler): HelixSR runtime + optional DLSS Enabler DLL
+  // unified OptiScaler: bundled OpenSR + optional XeFG unlock + optional DLSS Enabler DLL
   let upscaleSec = '';
-  const hsAvail = !!(p.helixsr && p.helixsr.available);
-  if (f.route === 'optiscaler' && hsAvail) {
-    const hsPath = (f.helixsrDir || '').trim();
-    const info = helixsrInfoFor(hsPath);
-    const selHtml = (id, val, opts) => `<select class="select sm" id="${id}">${opts.map(([v, l]) => `<option value="${v}" ${String(v) === String(val) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
-    let statusHtml;
-    if (info && info.ok) {
-      const pill = (ok, label) => `<span class="mstat ${ok ? 'ok' : 'missing'}">${icon(ok ? 'checkCircle' : 'info')}${esc(label)} ${esc(ok ? t('hs_yes') : t('hs_no'))}</span>`;
-      statusHtml = `<span class="mstat ok">${icon('checkCircle')}${esc(t('hs_state_ok'))}</span>${pill(!!info.presetK, t('hs_has_pk'))}${pill(!!info.hlxfsr4, t('hs_has_fsr4'))}`;
-    } else if (info) {
-      statusHtml = `<span class="mstat missing">${icon('error')}${esc(t('hs_state_bad'))}${(info.reasons && info.reasons.length) ? ' · ' + esc(info.reasons.join('; ')) : ''}</span>`;
-    } else {
-      statusHtml = `<span class="mstat missing">${icon('info')}${esc(t('hs_state_bad'))}</span>`;
-    }
+  const opensrAvail = !!(p.opensr && p.opensr.available);
+  if (f.route === 'optiscaler' && opensrAvail) {
+    const opensrVer = (p.opensr && p.opensr.version) || '0.1.0plus1';
     const enbCached = !!(S.info && S.info.package && S.info.package.enabler && S.info.package.enabler.cached);
     const enbOn = !!(f.dlssEnabler.trim() || enbCached);
     upscaleSec = `<section class="section"><div class="section-head"><h3>${esc(t('sec_upscale'))}</h3></div>
       <div class="card">
         <div class="row">${icon('layers')}<div><div class="t">${esc(t('o_upscaler'))}</div><div class="d">${esc(t('o_unified_d'))}</div></div></div>
-        <div class="row stack"><span style="color:${info && info.ok ? 'var(--success)' : 'var(--warning)'}">${icon(info && info.ok ? 'checkCircle' : 'warn', 'lg')}</span>
-          <div><div class="t">${esc(t('o_hsdir'))}</div><div class="d">${esc(t('o_hsdir_d'))}</div></div>
-          <div class="full"><input class="input mono" id="helixsr-dir" spellcheck="false" placeholder="${esc(t('o_hsdir_ph'))}" value="${esc(f.helixsrDir)}">
-            <button class="btn" data-act="browse-helixsr">${icon('folder', 'sm')}${esc(t('browse'))}</button></div>
-          <div class="full hs-status">${statusHtml}</div>
-        </div>
-        <div class="row"><span>${icon('chip')}</span><div><div class="t">${esc(t('o_hs_params'))}</div>
-          <div class="hsgrid">
-            <label>${esc(t('o_hs_int8'))}${selHtml('sel-hs-int8', f.hsInt8, [['auto', t('fg_mult_auto')], ['on', t('on')], ['off', t('off')]])}</label>
-            <label>${esc(t('o_hs_deep'))}${selHtml('sel-hs-deepreuse', f.hsDeepReuse, [['auto', t('fg_mult_auto')], ['exact', 'Exact'], ['1:2', '1:2'], ['1:4', '1:4']])}</label>
-            <label>${esc(t('o_hs_wave'))}${selHtml('sel-hs-wave', f.hsWave, [['auto', t('fg_mult_auto')], ['32', '32'], ['64', '64']])}</label>
-          </div>
+        <div class="row"><span style="color:var(--success)">${icon('checkCircle', 'lg')}</span>
+          <div><div class="t">${esc(t('o_opensr', { ver: opensrVer }))}</div><div class="d">${esc(t('o_opensr_d'))}</div>
+          <div class="hs-status"><span class="mstat ok">${icon('checkCircle')}${esc(t('opensr_ready', { ver: opensrVer }))}</span></div>
         </div></div>
         <div class="row"><span>${icon('motion')}</span><div><div class="t">${esc(t('o_xefg'))}</div><div class="d">${esc(t('o_xefg_d'))}</div>
           <div class="hs-status"><span class="mstat ok">${icon('checkCircle')}${esc(t('xefg_ready'))}</span></div>
@@ -914,7 +865,6 @@ function renderDetail() {
           <div class="full hs-status"><span class="mstat ${enbOn ? 'ok' : 'missing'}">${icon(enbOn ? 'checkCircle' : 'info')}${esc(enbOn ? t('enb_cached') : t('enb_none'))}</span></div>
         </div>
       </div></section>`;
-    if (!helixsrInfoFor(hsPath)) refreshHsInfo(hsPath);
   }
 
   // built-in presets (dlssnr-amd.ini) — Option A: clean Preset Library button opening categorized modal
@@ -2057,14 +2007,6 @@ const ACT = {
     const g = selected(); const f = formFor(g);
     openBrowser('dlssd', f.dlssd || (S.info && S.info.home + '/Downloads'), (path) => { f.dlssd = path; renderDetail(); });
   },
-  async 'browse-helixsr'() {
-    const g = selected(); const f = formFor(g);
-    const start = f.helixsrDir.trim() || (S.info && S.info.helixsrAuto && S.info.helixsrAuto.source) || (S.info && S.info.home + '/Downloads');
-    openBrowser('dir', start, async (path) => {
-      f.helixsrDir = path; renderDetail();
-      await refreshHsInfo(path.trim());
-    });
-  },
   async 'browse-enabler'() {
     const g = selected(); const f = formFor(g);
     openBrowser('enabler', f.dlssEnabler.trim() || (S.info && S.info.home + '/Downloads'), (path) => { f.dlssEnabler = path; renderDetail(); });
@@ -2085,9 +2027,7 @@ const ACT = {
       id: g.id, route: f.route, model: f.model, style: f.style,
       lumenite: !opti && f.lumenite,
       nr: wantNr, openrr: wantOpenRr, cameraFilters: wantCameraFilters, openrrSpoof: f.openrrSpoof, optipatcher: wantOptiPatcher,
-      helixsrDir: upscaleRoute && f.helixsrDir.trim() ? f.helixsrDir.trim() : null,
       dlssEnabler: upscaleRoute && f.dlssEnabler.trim() ? f.dlssEnabler.trim() : null,
-      hsInt8: f.hsInt8, hsDeepReuse: f.hsDeepReuse, hsWave: f.hsWave, hsQuickFlow: f.hsQuickFlow,
       dll: wantNr ? (f.dll.trim() || null) : null,
       dlssd: wantOpenRr ? (f.dlssd.trim() || null) : null,
     });
@@ -2232,9 +2172,6 @@ document.addEventListener('input', (ev) => {
   else if (id === 'dlssd') {
     const g = selected(); if (g) formFor(g).dlssd = ev.target.value;
   }
-  else if (id === 'helixsr-dir') {
-    const g = selected(); if (g) formFor(g).helixsrDir = ev.target.value;
-  }
   else if (id === 'dlss-enabler') {
     const g = selected(); if (g) formFor(g).dlssEnabler = ev.target.value;
   }
@@ -2260,15 +2197,6 @@ document.addEventListener('change', async (ev) => {
   }
   else if (ev.target.id === 'sel-model') { formFor(selected()).model = ev.target.value; }
   else if (ev.target.id === 'route') { /* handled by click */ }
-  else if (ev.target.id === 'sel-hs-int8') { const g = selected(); if (g) formFor(g).hsInt8 = ev.target.value; }
-  else if (ev.target.id === 'sel-hs-deepreuse') { const g = selected(); if (g) formFor(g).hsDeepReuse = ev.target.value; }
-  else if (ev.target.id === 'sel-hs-wave') { const g = selected(); if (g) formFor(g).hsWave = ev.target.value; }
-  else if (ev.target.id === 'sel-hs-quickflow') { const g = selected(); if (g) formFor(g).hsQuickFlow = ev.target.value; }
-  else if (ev.target.id === 'helixsr-dir') {
-    const g = selected(); if (!g) return;
-    const f = formFor(g); f.helixsrDir = ev.target.value;
-    refreshHsInfo(f.helixsrDir.trim());
-  }
   else if (ev.target.id === 'sel-preset') { const g = selected(); if (g) { formFor(g).presetId = ev.target.value; renderDetail(); } }
   else if (ev.target.id === 'fb-hidden') { const d = S.dialog; d.hidden = ev.target.checked; browse(d, d.res ? d.res.path : ''); }
   else if (ev.target.id === 'upd-proxy-mode') {
