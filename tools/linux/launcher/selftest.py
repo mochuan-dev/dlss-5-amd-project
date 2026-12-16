@@ -2044,6 +2044,233 @@ def replace_file(path: Path, data: bytes, mode: int = 0o755) -> None:
 
 
 class TestAddons(unittest.TestCase):
+    def test_opti_user_configs_survive_reinstall_and_fresh_hook_default(self):
+        with tempfile.TemporaryDirectory() as td:
+            game = Path(td)
+            fresh_nr = (
+                "[Network]\nModel = CC_SMALL_FP8\n"
+                "[RenoDX]\nEnabled = 1\nNeuralUplift = 1\nNRHookPoint = 2\n"
+                "[GPU]\nArchitecture = auto\n"
+            )
+            old_nr = (
+                "[Network]\nModel = CC_SMALL_FP8_OPTIMIZED\n"
+                "[RenoDX]\nEnabled = 1\nNeuralUplift = 1\nNRHookPoint = 2\n"
+                "[Layer1]\nProcessing = RenoDX\nPlacement = before\n"
+                "[GPU]\nArchitecture = rdna3\n"
+            )
+            old_opti = "[Plugins]\nLoadAsiPlugins = true\n[Spoofing]\nVulkan = true\n"
+            (game / "dlssnr-amd").mkdir()
+            (game / "dlssnr-amd.ini").write_text(old_nr, encoding="utf-8")
+            (game / "dlssnr-amd" / "dlssnr-amd.default.ini").write_text(old_nr, encoding="utf-8")
+            (game / "OptiScaler.ini").write_text(old_opti, encoding="utf-8")
+
+            snap = addons.snapshot_opti_user_configs(game)
+            self.assertEqual(set(snap), {"OptiScaler.ini", "dlssnr-amd.ini"})
+
+            # Simulate install.sh replacing both INIs with fresh defaults on reinstall.
+            (game / "dlssnr-amd.ini").write_text(fresh_nr, encoding="utf-8")
+            (game / "dlssnr-amd" / "dlssnr-amd.default.ini").write_text(fresh_nr, encoding="utf-8")
+            (game / "OptiScaler.ini").write_text("[Plugins]\nLoadAsiPlugins=auto\n", encoding="utf-8")
+            self.assertTrue(addons.restore_opti_user_configs(
+                game, snap, want_nr=True, model="CC_SILVER_AARDWOLD", style="wilsjo2",
+                fresh_hook_point="1",
+            ))
+            restored = (game / "dlssnr-amd.ini").read_text(encoding="utf-8")
+            self.assertEqual(library.ini_value(restored, "Network", "Model"), "CC_SILVER_AARDWOLD")
+            self.assertEqual(library.ini_value(restored, "RenoDX", "Enabled"), "0")
+            self.assertEqual(library.ini_value(restored, "Layer1", "Placement"), "before")
+            self.assertEqual(library.ini_value(restored, "GPU", "Architecture"), "rdna3")
+            self.assertEqual((game / "dlssnr-amd" / "dlssnr-amd.default.ini").read_text(encoding="utf-8"), restored)
+            self.assertEqual((game / "OptiScaler.ini").read_text(encoding="utf-8"), old_opti)
+
+            # Fresh install (no snap): apply the per-game NR hook default to both live and default INI.
+            (game / "dlssnr-amd.ini").write_text(fresh_nr, encoding="utf-8")
+            (game / "dlssnr-amd" / "dlssnr-amd.default.ini").write_text(fresh_nr, encoding="utf-8")
+            self.assertFalse(addons.restore_opti_user_configs(
+                game, None, want_nr=True, fresh_hook_point="1", fresh_arch="rdna3",
+            ))
+            self.assertEqual(library.ini_value((game / "dlssnr-amd.ini").read_text(encoding="utf-8"), "RenoDX", "NRHookPoint"), "1")
+            self.assertEqual(library.ini_value((game / "dlssnr-amd.ini").read_text(encoding="utf-8"), "GPU", "Architecture"), "rdna3")
+            default_text = (game / "dlssnr-amd" / "dlssnr-amd.default.ini").read_text(encoding="utf-8")
+            self.assertEqual(library.ini_value(default_text, "RenoDX", "NRHookPoint"), "1")
+            self.assertEqual(library.ini_value(default_text, "GPU", "Architecture"), "rdna3")
+
+            pkg_one = Path(td) / "pkg-one"
+            (pkg_one / "dlssnr-amd" / "rdna3").mkdir(parents=True)
+            self.assertEqual(addons.package_gpu_arch_default(pkg_one), "rdna3")
+            (pkg_one / "dlssnr-amd" / "rdna4").mkdir(parents=True)
+            self.assertIsNone(addons.package_gpu_arch_default(pkg_one))
+
+    def test_helixsr_unified_apply_and_enabler(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            # ---- fake unified package: upstream OptiScaler release with HelixSR custom-provider support
+            pkg_root = td / "pkg"
+            rel = pkg_root / "optiscaler" / "release"
+            make_pe(rel / "OptiScaler.dll", 64, 8192)
+            make_pe(rel / "OptiScaler" / "amd_fidelityfx_upscaler_dx12.dll", 64, 4096)
+            template_ini = (
+                "[Upscalers]\nDx12Upscaler=auto\n"
+                "[FrameGen]\nEnabled=auto\nFGInput=auto\nFGOutput=auto\nFGNvngxReplacement=auto\n"
+                "[Plugins]\nLoadAsiPlugins=auto\n[Spoofing]\nDxgi=auto\nVulkan=auto\nVulkanExtensionSpoofing=auto\n"
+            )
+            (rel / "OptiScaler.ini").write_text(template_ini, encoding="utf-8")
+            (pkg_root / "OptiScaler-NR-package.json").write_text(
+                '{"schema": 1, "arch": "x86_64", "bits": 64, "helixsrCustomVersion": "3.4.1"}\n', encoding="utf-8")
+            (pkg_root / "optiscaler" / "asi").mkdir(parents=True)
+            xefg_asi = make_pe(pkg_root / "optiscaler" / "asi" / "XeFGUnlock.asi", 64, 2048)
+            pkg = Package(pkg_root)
+            self.assertTrue(pkg.has_helixsr)
+            self.assertEqual(pkg.helixsr_version, "3.4.1")
+            self.assertFalse(pkg.enabler_status()["cached"])
+            self.assertTrue(addons.is_unified_optiscaler(pkg_root))
+            self.assertIsNone(addons.cached_enabler_path(pkg_root))
+
+            # ---- fake local HelixSR 3.4.1 folder (built network + Preset K + HLX FSR 4 + custom dirs)
+            hs_src = td / "HelixSR-3.4.1"
+            hs_dir = hs_src / "HelixSR"
+            (hs_dir / "k").mkdir(parents=True)
+            dll = make_pe(hs_dir / "helixsr.dll", 64, 2048).read_bytes() + b"HXSRNET1" + b"\0" * 24
+            (hs_dir / "helixsr.dll").write_bytes(dll)
+            (hs_dir / "helixsr.ini").write_text(
+                "[Upscaling]\nInt8 = auto\nDeepReuse = exact\n[Compatibility]\nWaveSize = auto\n",
+                encoding="utf-8")
+            for n in ("helixsr.dll", "helixsr_modelk_kernels.pak", "helixsr_modelk_weights.bin"):
+                write(hs_dir / "k" / n, n)
+            (hs_dir / "k" / "helixsr.ini").write_text(
+                "[Network]\nModel = K\nDeepReuse = Exact\n[Upscaling]\nInt8 = auto\n", encoding="utf-8")
+            hlx = hs_src / "HLX-FSR4" / "amd_fidelityfx_upscaler_dx12.dll"
+            hlx.parent.mkdir(parents=True)
+            hlx.write_bytes(make_pe(hlx, 64, 2048).read_bytes() + b"HLXFSR4D" + b"\0" * 16)
+            full = hs_src / "helixsr-scaler" / "OptiScaler" / "custom" / "HLX FSR 4 Full" / "ffx"
+            full.mkdir(parents=True)
+            (full / "amd_fidelityfx_upscaler_dx12.dll").write_bytes(b"HLX_FULL")
+            (full / "hlx_fsr4.ini").write_text("[HLX]\nEnabled = true\n", encoding="utf-8")
+
+            # unbuilt dll / non-HLX dll must be detected
+            plain = td / "plain" / "HelixSR" / "helixsr.dll"
+            make_pe(plain, 64, 2048)
+            self.assertFalse(addons.is_built_helixsr_dll(plain))
+            self.assertFalse(addons.is_built_hlxfsr4_dll(td / "plain.dll"))
+            info = addons.inspect_helixsr_source(hs_src)
+            self.assertTrue(info["ok"], info)
+            self.assertTrue(info["built"] and info["presetK"])
+            self.assertEqual(Path(info["hlxfsr4"]), hlx)
+            self.assertFalse(addons.inspect_helixsr_source(td / "plain")["ok"])
+            self.assertTrue(addons.inspect_helixsr_source(str(hs_dir / "helixsr.dll"))["ok"])
+
+            # auto-detect in ~/Downloads/HelixSR-3.4.1
+            home = td / "home"
+            dl = home / "Downloads" / "HelixSR-3.4.1"
+            shutil.copytree(hs_src, dl)
+            found = addons.find_helixsr_source(home)
+            self.assertTrue(found and found["ok"])
+            self.assertEqual(Path(found["source"]), dl)
+
+            # ---- game folder with an install + manifest
+            game = td / "game"
+            (game / "OptiScaler" / "plugins").mkdir(parents=True)
+            (game / "OptiScaler" / "amd_fidelityfx_upscaler_dx12.dll").write_bytes(
+                (rel / "OptiScaler" / "amd_fidelityfx_upscaler_dx12.dll").read_bytes())
+            make_pe(game / "dxgi.dll", 64, 2048)
+            (game / "OptiScaler.ini").write_text(template_ini, encoding="utf-8")
+            (game / addons.MANIFEST).write_text("# format=v2-per-file\nF dxgi.dll\nF OptiScaler.ini\n", encoding="utf-8")
+
+            enabler = make_pe(td / "dlss-enabler-headless.dll", 64, 3072)
+            logs = []
+            opts = {
+                "helixsrDir": str(hs_src), "dlssEnabler": str(enabler),
+                "hsInt8": "on", "hsDeepReuse": "1:2", "hsWave": "64",
+            }
+            rc = addons.apply_upscaler_options(pkg, game, opts, lambda s, t: logs.append((s, t)))
+            self.assertEqual(rc, 0, logs)
+            self.assertTrue((game / "OptiScaler" / "plugins" / "XeFGUnlock.asi").is_file())
+            self.assertEqual((game / "OptiScaler" / "plugins" / "XeFGUnlock.asi").read_bytes(),
+                             xefg_asi.read_bytes())
+            # Model E custom DLSS provider
+            self.assertEqual((game / "OptiScaler" / "custom" / "HLX DLSS" / "dlss" / "helixsr.dll").read_bytes(), dll)
+            e_ini = (game / "OptiScaler" / "custom" / "HLX DLSS" / "dlss" / "helixsr.ini").read_text(encoding="utf-8")
+            self.assertEqual(library.ini_value(e_ini, "Upscaling", "Int8"), "on")
+            self.assertEqual(library.ini_value(e_ini, "Upscaling", "DeepReuse"), "1:2")
+            self.assertEqual(library.ini_value(e_ini, "Compatibility", "WaveSize"), "64")
+            # Preset K custom DLSS provider
+            k_dst = game / "OptiScaler" / "custom" / "HLX DLSS Preset K" / "dlss"
+            for n in ("helixsr.dll", "helixsr_modelk_kernels.pak", "helixsr_modelk_weights.bin"):
+                self.assertTrue((k_dst / n).is_file(), n)
+            k_ini = (k_dst / "helixsr.ini").read_text(encoding="utf-8")
+            self.assertEqual(library.ini_value(k_ini, "Network", "DeepReuse"), "1:2")
+            self.assertEqual(library.ini_value(k_ini, "Upscaling", "Int8"), "on")
+            self.assertEqual(library.ini_value(k_ini, "Compatibility", "WaveSize"), "64")
+            # HLX FSR 4 as a custom FFX provider; AMD's original DLL stays untouched (stock FSR 4 kept)
+            self.assertEqual((game / "OptiScaler" / "amd_fidelityfx_upscaler_dx12.dll").read_bytes(),
+                             (rel / "OptiScaler" / "amd_fidelityfx_upscaler_dx12.dll").read_bytes())
+            self.assertFalse((game / "OptiScaler" / "amd_fidelityfx_upscaler_dx12.amd.dll").exists())
+            self.assertEqual((game / "OptiScaler" / "custom" / "HLX FSR 4" / "ffx" / "amd_fidelityfx_upscaler_dx12.dll").read_bytes(), hlx.read_bytes())
+            self.assertEqual((game / "OptiScaler" / "custom" / "HLX FSR 4 Full" / "ffx" / "amd_fidelityfx_upscaler_dx12.dll").read_bytes(), b"HLX_FULL")
+            self.assertTrue((game / "OptiScaler" / "custom" / "HLX FSR 4 Full" / "ffx" / "hlx_fsr4.ini").is_file())
+            self.assertEqual((game / "OptiScaler" / addons.ENABLER_DLL_NAME).read_bytes(), enabler.read_bytes())
+            self.assertTrue(pkg.enabler_status()["cached"])
+            self.assertEqual(addons.cached_enabler_path(pkg_root).read_bytes(), enabler.read_bytes())
+            ini_text = (game / "OptiScaler.ini").read_text(encoding="utf-8")
+            for sec, key, val in (
+                ("Upscalers", "Dx12Upscaler", "HLX DLSS"),
+                ("XeFG", "UnlockMFG", "true"), ("XeFG", "MaxInterpolatedFrames", "5"),
+                ("XeFG", "ExtraPacing", "true"), ("Plugins", "LoadAsiPlugins", "true"),
+            ):
+                self.assertEqual(library.ini_value(ini_text, sec, key), val, "%s/%s" % (sec, key))
+            self.assertIsNone(library.ini_value(ini_text, "DLSS", "HelixSR"))
+            manifest_text = (game / addons.MANIFEST).read_text(encoding="utf-8")
+            for needle in (
+                "F OptiScaler/plugins/XeFGUnlock.asi",
+                "F OptiScaler/custom/HLX DLSS/dlss/helixsr.dll",
+                "F OptiScaler/custom/HLX DLSS/dlss/helixsr.ini",
+                "F OptiScaler/custom/HLX DLSS Preset K/dlss/helixsr.dll",
+                "F OptiScaler/custom/HLX FSR 4/ffx/amd_fidelityfx_upscaler_dx12.dll",
+                "F OptiScaler/custom/HLX FSR 4 Full/ffx/hlx_fsr4.ini",
+                "F OptiScaler/" + addons.ENABLER_DLL_NAME,
+                "M OptiScaler/custom/HLX DLSS/dlss",
+            ):
+                self.assertIn(needle, manifest_text)
+
+            # second call: enabler comes from the package cache, HelixSR params auto keep the source ini values,
+            # a user-chosen Preset K selection and the XeFG setting are respected/reset
+            opts2 = {"helixsrDir": str(hs_src), "dlssEnabler": None,
+                     "hsInt8": "auto", "hsDeepReuse": "auto", "hsWave": "auto"}
+            rc = addons.apply_upscaler_options(pkg, game, opts2, lambda s, t: logs.append((s, t)))
+            self.assertEqual(rc, 0, logs)
+            ini2 = (game / "OptiScaler.ini").read_text(encoding="utf-8")
+            for sec, key, val in (("Upscalers", "Dx12Upscaler", "HLX DLSS"),
+                                  ("XeFG", "UnlockMFG", "true"), ("XeFG", "MaxInterpolatedFrames", "5"),
+                                  ("XeFG", "ExtraPacing", "true")):
+                self.assertEqual(library.ini_value(ini2, sec, key), val, "%s/%s" % (sec, key))
+            e_ini2 = (game / "OptiScaler" / "custom" / "HLX DLSS" / "dlss" / "helixsr.ini").read_text(encoding="utf-8")
+            self.assertEqual(library.ini_value(e_ini2, "Upscaling", "Int8"), "auto")
+            self.assertEqual(library.ini_value(e_ini2, "Upscaling", "DeepReuse"), "exact")
+            self.assertEqual(library.ini_value(e_ini2, "Compatibility", "WaveSize"), "auto")
+            # a stale/manually raised ceiling is reset back to 6X on reinstall (no 30X exposure)
+            addons._set_ini_key(game / "OptiScaler.ini", "XeFG", "MaxInterpolatedFrames", "31")
+            addons._set_ini_key(game / "OptiScaler.ini", "Upscalers", "Dx12Upscaler", "HLX DLSS Preset K")
+            rc = addons.apply_upscaler_options(pkg, game, opts2, lambda s, t: logs.append((s, t)))
+            self.assertEqual(rc, 0, logs)
+            ini3 = (game / "OptiScaler.ini").read_text(encoding="utf-8")
+            self.assertEqual(library.ini_value(ini3, "XeFG", "UnlockMFG"), "true")
+            self.assertEqual(library.ini_value(ini3, "XeFG", "MaxInterpolatedFrames"), "5")
+            self.assertEqual(library.ini_value(ini3, "Upscalers", "Dx12Upscaler"), "HLX DLSS Preset K")
+
+            # missing / unbuilt HelixSR source and bad enabler file are rejected
+            self.assertNotEqual(addons.apply_upscaler_options(
+                pkg, game, dict(opts, helixsrDir=str(td / "plain")), lambda s, t: logs.append((s, t))), 0)
+            self.assertNotEqual(addons.apply_upscaler_options(
+                pkg, game, dict(opts, dlssEnabler=str(td / "not-a-dll.txt")), lambda s, t: logs.append((s, t))), 0)
+            # a package without the HelixSR custom-provider marker is refused
+            plain_pkg = td / "plainpkg"
+            (plain_pkg / "optiscaler" / "release").mkdir(parents=True)
+            make_pe(plain_pkg / "optiscaler" / "release" / "OptiScaler.dll", 64, 1024)
+            (plain_pkg / "optiscaler" / "release" / "OptiScaler.ini").write_text("[Upscalers]\nDx12Upscaler=auto\n")
+            self.assertFalse(Package(plain_pkg).has_helixsr)
+            self.assertNotEqual(addons.apply_upscaler_options(
+                Package(plain_pkg), game, opts, lambda s, t: logs.append((s, t))), 0)
+
     def test_pe64_and_extract_dlssd(self):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
@@ -2337,6 +2564,8 @@ class TestAddons(unittest.TestCase):
             (pkg_root / "optiscaler" / "release" / "OptiScaler").mkdir(parents=True)
             (pkg_root / "optiscaler" / "release" / "OptiScaler.dll").write_bytes(b"OPTI_DLL")
             (pkg_root / "optiscaler" / "release" / "OptiScaler.ini").write_text(
+                "[HelixSR]\nInt8=auto\nDeepReuse=auto\nWaveSize=auto\nQuickFlow=auto\n"
+                "[Upscalers]\nDx12Upscaler=auto\n[DLSS]\nHelixSR=auto\n"
                 "[Plugins]\nLoadAsiPlugins=auto\n[Menu]\nUseHQFont=auto\nFontSize=auto\nTTFFontPath=auto\n"
                 "[Spoofing]\nDxgi=auto\nVulkan=auto\nVulkanExtensionSpoofing=auto\n",
                 encoding="utf-8",
@@ -2371,6 +2600,9 @@ class TestAddons(unittest.TestCase):
 
             home = t / "home"
             home.mkdir()
+            hs = home / "HelixSR-3.4.1" / "HelixSR"
+            hs.mkdir(parents=True)
+            (hs / "helixsr.dll").write_bytes(make_pe(hs / "helixsr.dll", 64, 2048).read_bytes() + b"HXSRNET1" + b"\0" * 24)
             game = home / "GameV1"
             make_pe(game / "Game.exe", 64, 4096)
             (game / "OptiScaler" / "plugins").mkdir(parents=True)
@@ -2448,6 +2680,9 @@ class TestAddons(unittest.TestCase):
             (root / "optiscaler" / "asi").mkdir(parents=True)
             (root / "optiscaler" / "asi" / "openrr-amd.asi").write_bytes(b"NEW_OPENRR")
             (root / "optiscaler" / "asi" / "OptiPatcher.asi").write_bytes(b"NEW_OPTIPATCHER")
+            (root / "optiscaler" / "asi" / "AmdSpoofing.asi").write_bytes(b"NEW_AMDS")
+            (root / "optiscaler" / "asi" / "AmdSpoofing_LICENSE.txt").write_bytes(b"AMDS_LIC")
+            (root / "optiscaler" / "asi" / "AmdSpoofing_SOURCE.txt").write_bytes(b"AMDS_SRC")
             (root / "openrr-amd" / "shaders").mkdir(parents=True)
             (root / "openrr-amd" / "shaders" / "k.spv").write_bytes(b"SPV")
             (root / "openrr-amd" / "lang").mkdir(parents=True)
@@ -2459,6 +2694,8 @@ class TestAddons(unittest.TestCase):
             (game / "OptiScaler" / "plugins" / "OptiPatcher.asi").write_bytes(b"USER_OPTIPATCHER")
             (game / "OptiScaler" / "plugins" / "openrr-amd.asi").write_bytes(b"USER_OPENRR")
             (game / "OptiScaler" / "plugins" / "other-user.asi").write_bytes(b"USER_OTHER_PLUGIN")
+            (game / "OptiScaler" / "plugins" / "AmdSpoofing.asi").write_bytes(b"USER_AMDS")
+            (game / "OptiScaler" / "plugins" / "AmdSpoofing.log").write_text("user-spoof-log\n", encoding="utf-8")
             (game / "openrr-amd").mkdir(parents=True)
             (game / "openrr-amd" / "user-note.txt").write_text("keep-me", encoding="utf-8")
             (game / "openrr-amd.ini").write_text("[OpenRR]\nUserKey = 42\n", encoding="utf-8")
@@ -2479,16 +2716,24 @@ class TestAddons(unittest.TestCase):
             self.assertEqual((game / "OptiScaler" / "plugins" / "OptiPatcher.asi").read_bytes(), b"NEW_OPTIPATCHER")
             self.assertEqual((game / "OptiScaler" / "plugins" / "openrr-amd.asi").read_bytes(), b"NEW_OPENRR")
             self.assertEqual((game / "OptiScaler" / "plugins" / "other-user.asi").read_bytes(), b"USER_OTHER_PLUGIN")
+            self.assertEqual((game / "OptiScaler" / "plugins" / "AmdSpoofing.asi").read_bytes(), b"NEW_AMDS")
+            self.assertEqual((game / "OptiScaler" / "Licenses" / "AmdSpoofing_LICENSE.txt").read_bytes(), b"AMDS_LIC")
+            self.assertEqual((game / "OptiScaler" / "Licenses" / "AmdSpoofing_SOURCE.txt").read_bytes(), b"AMDS_SRC")
 
             manifest_lines = [
                 ln.strip() for ln in (game / addons.MANIFEST).read_text(encoding="utf-8").splitlines()
                 if ln.strip() and not ln.strip().startswith("#")
             ]
-            for rel in ("OptiScaler/plugins/OptiPatcher.asi", "OptiScaler/plugins/openrr-amd.asi", "openrr-amd", "openrr-amd.ini", "dxgi.dll", "OptiScaler.ini", "OptiScaler.log"):
+            for rel in ("OptiScaler/plugins/OptiPatcher.asi", "OptiScaler/plugins/openrr-amd.asi",
+                        "OptiScaler/plugins/AmdSpoofing.asi", "OptiScaler/plugins/AmdSpoofing.log",
+                        "openrr-amd", "openrr-amd.ini", "dxgi.dll", "OptiScaler.ini", "OptiScaler.log"):
                 kind_f = "D " + rel if rel == "openrr-amd" else "F " + rel
                 self.assertIn("B " + rel, manifest_lines)
                 self.assertIn(kind_f, manifest_lines)
                 self.assertLess(manifest_lines.index("B " + rel), manifest_lines.index(kind_f))
+            for rel in ("OptiScaler/Licenses/AmdSpoofing_LICENSE.txt", "OptiScaler/Licenses/AmdSpoofing_SOURCE.txt"):
+                self.assertIn("F " + rel, manifest_lines)
+            self.assertEqual(manifest_lines.count("F OptiScaler/plugins/AmdSpoofing.asi"), 1)
             self.assertNotIn("D OptiScaler", manifest_lines)
             self.assertNotIn("D OptiScaler/plugins", manifest_lines)
 
@@ -2522,6 +2767,10 @@ class TestAddons(unittest.TestCase):
             self.assertEqual((game / "OptiScaler" / "plugins" / "OptiPatcher.asi").read_bytes(), b"USER_OPTIPATCHER")
             self.assertEqual((game / "OptiScaler" / "plugins" / "openrr-amd.asi").read_bytes(), b"USER_OPENRR")
             self.assertEqual((game / "OptiScaler" / "plugins" / "other-user.asi").read_bytes(), b"USER_OTHER_PLUGIN")
+            self.assertEqual((game / "OptiScaler" / "plugins" / "AmdSpoofing.asi").read_bytes(), b"USER_AMDS")
+            self.assertEqual((game / "OptiScaler" / "plugins" / "AmdSpoofing.log").read_text(encoding="utf-8"), "user-spoof-log\n")
+            self.assertFalse((game / "OptiScaler" / "Licenses" / "AmdSpoofing_LICENSE.txt").exists())
+            self.assertFalse((game / "OptiScaler" / "Licenses" / "AmdSpoofing_SOURCE.txt").exists())
             self.assertEqual((game / "openrr-amd" / "user-note.txt").read_text(encoding="utf-8"), "keep-me")
             self.assertEqual((game / "openrr-amd.ini").read_text(encoding="utf-8"), "[OpenRR]\nUserKey = 42\n")
             self.assertEqual((game / "dxgi.dll").read_bytes(), b"USER_DXGI")
@@ -2783,6 +3032,23 @@ class E2E(unittest.TestCase):
             self.assertEqual(meta.has_camera_filters, bits == 64)
             self.assertEqual(meta.has_optipatcher, bits == 64)
             self.assertEqual(meta.has_rtx_remix_mc, bits == 64)
+            self.assertEqual(meta.has_helixsr, bits == 64)
+            hs_src = home / "HelixSR-3.4.1"
+            hs_dir = hs_src / "HelixSR"
+            hs_dll = b""
+            hlx = hs_src / "HLX-FSR4" / "amd_fidelityfx_upscaler_dx12.dll"
+            if bits == 64:
+                (hs_dir / "k").mkdir(parents=True)
+                hs_dll = make_pe(hs_dir / "helixsr.dll", 64, 4096).read_bytes() + b"HXSRNET1" + b"\0" * 24
+                (hs_dir / "helixsr.dll").write_bytes(hs_dll)
+                write(hs_dir / "helixsr.ini", "[Upscaling]\nInt8 = auto\n")
+                for n in ("helixsr.dll", "helixsr_modelk_kernels.pak", "helixsr_modelk_weights.bin"):
+                    write(hs_dir / "k" / n, n)
+                make_pe(hs_dir / "helixsr_fg.dll", 64, 2048)
+                for n in ("nvexec64.dll", "_nvngx.dll", "nvngx_dlssg.dll"):
+                    make_pe(hs_dir / "helixsr-fg" / n, 64, 1024)
+                hlx.parent.mkdir(parents=True)
+                hlx.write_bytes(make_pe(hlx, 64, 2048).read_bytes() + b"HLXFSR4D" + b"\0" * 16)
 
             g64 = home / "Games" / "Game 64"
             make_pe(g64 / "Game64.exe", 64, 200000)
@@ -2882,6 +3148,63 @@ class E2E(unittest.TestCase):
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
                 self.assertEqual(snapshot(own), orig[own], "CameraFilters-only uninstall did not restore game folder")
                 print("[e2e]   optiscaler (CameraFilters-only) install -> remove OK", flush=True)
+
+                # --- 1b3. x86_64: unified OptiScaler (HelixSR) + plugins + DLSS Enabler import
+                if meta.has_helixsr:
+                    # bad explicit HelixSR folder -> API refuses with a clear error, folder untouched
+                    status, r = c.call("/api/install", {
+                        "id": gid, "route": "optiscaler", "nr": False, "openrr": True, "openrrSpoof": "auto",
+                        "optipatcher": False, "helixsrDir": str(work / "no-such-HelixSR"),
+                    })
+                    self.assertEqual((status, r["error"]), (400, "helixsr_required"), r)
+                    self.assertEqual(snapshot(own), orig[own])
+
+                    # auto-detected HelixSR (~/HelixSR-3.4.1) + dummy DLSS Enabler DLL import
+                    enabler = make_pe(work / "dlss-enabler-headless.dll", 64, 4096)
+                    status, r = c.call("/api/install", {
+                        "id": gid, "route": "optiscaler", "nr": False, "openrr": True, "openrrSpoof": "auto",
+                        "optipatcher": True, "dlssd": str(dummy_dlssd),
+                        "hsInt8": "on", "hsDeepReuse": "1:2", "hsWave": "64",
+                        "dlssEnabler": str(enabler),
+                    })
+                    self.assertEqual(status, 200, r)
+                    job = c.wait_job(r["job"]["id"])
+                    self.assertEqual(job["state"], "done", job["result"])
+                    self.assertEqual((own / "dxgi.dll").read_bytes(),
+                                     (pkg / "optiscaler" / "release" / "OptiScaler.dll").read_bytes())
+                    self.assertTrue((own / "OptiScaler" / "plugins" / rr_asi_name).is_file())
+                    self.assertTrue((own / "OptiScaler" / "plugins" / "OptiPatcher.asi").is_file())
+                    self.assertTrue((own / rr_dir_name / "nvngx_dlssd.dll").is_file())
+                    self.assertFalse((own / "OptiScaler" / "plugins" / ("OtterRR.asi" if not openrr_v2 else "openrr-amd.asi")).exists())
+                    e_dll = own / "OptiScaler" / "custom" / "HLX DLSS" / "dlss" / "helixsr.dll"
+                    self.assertEqual(e_dll.read_bytes(), hs_dll)
+                    k_dst = own / "OptiScaler" / "custom" / "HLX DLSS Preset K" / "dlss"
+                    self.assertTrue((k_dst / "helixsr_modelk_weights.bin").is_file())
+                    e_ini = (e_dll.parent / "helixsr.ini").read_text(encoding="utf-8", errors="replace")
+                    self.assertEqual(library.ini_value(e_ini, "Upscaling", "Int8"), "on")
+                    self.assertEqual(library.ini_value(e_ini, "Upscaling", "DeepReuse"), "1:2")
+                    self.assertEqual(library.ini_value(e_ini, "Compatibility", "WaveSize"), "64")
+                    self.assertEqual((own / "OptiScaler" / "amd_fidelityfx_upscaler_dx12.dll").read_bytes(),
+                                     (pkg / "optiscaler" / "release" / "OptiScaler" / "amd_fidelityfx_upscaler_dx12.dll").read_bytes())
+                    self.assertEqual((own / "OptiScaler" / "custom" / "HLX FSR 4" / "ffx" / "amd_fidelityfx_upscaler_dx12.dll").read_bytes(), hlx.read_bytes())
+                    self.assertEqual((own / "OptiScaler" / addons.ENABLER_DLL_NAME).read_bytes(), enabler.read_bytes())
+                    self.assertEqual((own / "OptiScaler" / "plugins" / "XeFGUnlock.asi").read_bytes(),
+                                     (pkg / "optiscaler" / "asi" / "XeFGUnlock.asi").read_bytes())
+                    ini_raw = (own / "OptiScaler.ini").read_text(encoding="utf-8", errors="replace")
+                    for sec, key, val in (
+                        ("Plugins", "LoadAsiPlugins", "true"),
+                        ("Upscalers", "Dx12Upscaler", "HLX DLSS"),
+                        ("XeFG", "UnlockMFG", "true"),
+                        ("XeFG", "MaxInterpolatedFrames", "5"), ("XeFG", "ExtraPacing", "true"),
+                    ):
+                        self.assertEqual(library.ini_value(ini_raw, sec, key), val, "%s/%s" % (sec, key))
+                    self.assertTrue(c.call("/api/info")[1]["enabler"]["cached"])
+                    self.check_manifest(own)
+                    p = subprocess.run(["bash", str(pkg / "uninstall.sh"), str(own)], stdin=subprocess.DEVNULL,
+                                       capture_output=True, text=True)
+                    self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                    self.assertEqual(snapshot(own), orig[own], "unified OptiScaler uninstall did not restore game folder")
+                    print("[e2e]   unified OptiScaler (HelixSR) + plugins + DLSS Enabler install -> remove OK", flush=True)
 
                 # --- 1c. x86_64: RTX Remix Minecraft (experimental) install & lossless uninstall
                 mc_sdk = home / "Games" / "Minecraft" / ".minecraft" / "remix-sdk"

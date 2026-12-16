@@ -269,6 +269,7 @@ def resolve_game_folder(path) -> tuple:
 # ---------------------------------------------------------------------------------------------
 RUNTIME_FILES = {
     "OptiScaler.log",
+    "OptiScaler/plugins/AmdSpoofing.log",
     "dlssnr-amd.log",
     "ReShade.log",
     "OtterRR.log",

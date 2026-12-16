@@ -162,6 +162,41 @@ class Package:
         return bool(self.root and (self.root / "optiscaler" / "asi" / "OptiPatcher.asi").is_file())
 
     @property
+    def has_helixsr(self) -> bool:
+        """Unified OptiScaler package with HelixSR custom-provider support (x86_64 packages)."""
+        if not (self.root and self.bits == 64 and self.has_optiscaler):
+            return False
+        if self.meta.get("helixsrCustomVersion") or self.meta.get("helixsrScalerVersion"):
+            return True
+        try:
+            ini = (self.root / "optiscaler" / "release" / "OptiScaler.ini").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return False
+        return "[helixsr]" in ini.casefold()
+
+    @property
+    def helixsr_version(self) -> str:
+        if self.meta.get("helixsrCustomVersion"):
+            return str(self.meta["helixsrCustomVersion"])
+        if self.meta.get("helixsrScalerVersion"):
+            return str(self.meta["helixsrScalerVersion"])
+        return "3.4.1" if self.has_helixsr else ""
+
+    def enabler_status(self) -> dict:
+        """User-imported dlss-enabler-headless.dll cached in this package (multi-frame generation)."""
+        if not self.root:
+            return {"cached": False, "path": None}
+        p = self.root / "optiscaler" / "dlss-enabler-headless.dll"
+        if p.is_file():
+            try:
+                with open(p, "rb") as f:
+                    if f.read(2) == b"MZ":
+                        return {"cached": True, "path": str(p)}
+            except OSError:
+                pass
+        return {"cached": False, "path": None}
+
+    @property
     def version(self) -> str:
         if self.meta.get("version"):
             return str(self.meta["version"])
@@ -263,6 +298,8 @@ class Package:
             "cameraFilters": {"available": self.has_camera_filters, "version": self.camera_filters_version},
             "rtxRemixMc": {"available": self.has_rtx_remix_mc, "version": self.rtx_remix_mc_version},
             "optipatcher": self.has_optipatcher,
+            "helixsr": {"available": self.has_helixsr, "version": self.helixsr_version},
+            "enabler": self.enabler_status(),
             "routes": self.routes(),
             "models": list(MODELS),
         }

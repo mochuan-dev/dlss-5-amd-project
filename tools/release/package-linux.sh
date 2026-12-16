@@ -399,7 +399,8 @@ with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as t:
 '
 
     mkdir -p -- "$stage"
-    decompress_file "$tgz" "$arch_jobs" | tar -C "$stage" --no-same-owner -xf -
+    # --touch (-m): do not restore archive mtimes (blocked utimensat in some sandboxes); final tarballs set --mtime
+    decompress_file "$tgz" "$arch_jobs" | tar -C "$stage" --no-same-owner --touch -xf -
     [[ -f "$stage/install.sh" && -d "$stage/dlssnr-amd" ]] || { echo "unexpected upstream layout in $tgz" >&2; exit 1; }
     upstream_install_sha=$(sha "$stage/install.sh")
 
@@ -578,6 +579,10 @@ if missing:
     sys.exit("missing files in RTX Remix MC archive: " + ", ".join(missing))
 PY
         cp -- "$optipatcher_asi" "$stage/optiscaler/asi/OptiPatcher.asi"
+
+        # XeFGUnlock.asi: standalone ASI plugin (this project's build, GPL-3.0) that applies OptiScaler's
+        # XeFG MFG unlock + >2X pacing patches to the bundled libxess_fg.dll in memory at runtime.
+        cp -- "$repo/tools/linux/xefg-unlock/XeFGUnlock.asi" "$stage/optiscaler/asi/XeFGUnlock.asi"
     fi
 
     # our overlay
@@ -586,9 +591,10 @@ PY
     cp -- "$repo/tools/linux/OptiScalerNR-Launcher.sh" "$repo/tools/linux/uninstall.sh" "$stage/"
     cp -- "$repo/tools/linux/README-Linux.md" "$stage/README-Linux.md"
     cp -- "$repo/assets/compatibility/launcher-overrides.json" "$stage/launcher-overrides.json"
-    cp -- "$repo/LICENSE" "$repo/NOTICE" "$stage/"
+    cp -- "$repo/LICENSE" "$repo/NOTICE" "$repo/FORK_NOTICE.md" "$stage/"
     mkdir -p -- "$stage/licenses"
     cp -- "$repo/assets/licenses/Mochizuki_MIT.txt" "$stage/licenses/Mochizuki_MIT.txt"
+    cp -- "$repo/FORK_NOTICE.md" "$stage/licenses/FORK_NOTICE.md"
     if [[ "$a" == x86_64 ]]; then
         optipatcher_url=$(pin_root optipatcher url)
         optipatcher_sha=$(sha "$stage/optiscaler/asi/OptiPatcher.asi")
@@ -601,6 +607,23 @@ Staged File SHA-256: $optipatcher_sha
 
 Notice: Unmodified OptiPatcher.asi is distributed as an independent aggregate
 strictly under GPL-3.0 with no additional restrictions imposed by this project.
+EOF
+        xefg_asi_sha=$(sha "$stage/optiscaler/asi/XeFGUnlock.asi")
+        cat > "$stage/licenses/XeFGUnlock_SOURCE.txt" <<EOF
+Component: XeFGUnlock.asi (standalone XeFG multi-frame unlock + >2X pacing ASI plugin)
+License: GNU General Public License v3.0 (full text in optiscaler/OptiScaler_LICENSE.txt)
+Origin / Corresponding Source: ported from OptiScaler commit bb1619ec
+  "XeFG: unlock multi frame generation and fix >2X pacing" (OptiScaler/proxies/XeFGUnlock.h + XeFGPacing.h)
+  https://github.com/optiscaler/OptiScaler
+Base project (PolyForm Noncommercial 1.0.0): https://github.com/TheAutomatic/dlss-5-amd-project
+This fork's corresponding source: https://github.com/mochuan-dev/dlss-5-amd-project
+  (tools/linux/xefg-unlock/ - XeFGUnlock.cpp, XeFGUnlockPatches.h, XeFGPacing.h, XeFGStub.h, build.sh, LICENSE)
+Staged File SHA-256: $xefg_asi_sha
+
+Notice: Patches the already-mapped Intel libxess_fg.dll in memory at runtime; the DLL on disk is
+never modified. Settings live in OptiScaler.ini [XeFG] UnlockMFG / MaxInterpolatedFrames (capped at
+5 = 6X, so the in-game XeFG slider offers 2X..6X) / ExtraPacing. On a byte mismatch every patch is
+rolled back and XeFG keeps its stock 2X behaviour.
 EOF
     fi
     printf '%s\n' "$version" > "$stage/VERSION"
@@ -622,6 +645,8 @@ meta = {
     "cameraFiltersVersion": cf_ver if is64 else None,
     "rtxRemixMcVersion": rtx_mc_ver if is64 else None,
     "optipatcher": is64,
+    "xefgUnlock": is64,
+    "helixsrCustomVersion": "3.4.1" if is64 else None,
     "routes": (["optiscaler", "rtx-remix-mc"] if is64 else []) + ["reshade-feeder", "reshade-feeder-vulkan", "reshade-feeder-dx9"],
 }
 open(path, "w", encoding="utf-8").write(json.dumps(meta, indent=2) + "\n")
@@ -649,6 +674,8 @@ if arch == "x86_64":
     required += [
         "optiscaler/release/OptiScaler.dll", "optiscaler/asi/dlssnr-amd.asi", "reshade/dlssnr_amd.addon64",
         "optiscaler/asi/CameraFilters.asi", "optiscaler/asi/OptiPatcher.asi",
+        "optiscaler/asi/XeFGUnlock.asi", "licenses/XeFGUnlock_SOURCE.txt",
+        "licenses/FORK_NOTICE.md",
         "licenses/OptiPatcher_SOURCE.txt", "licenses/CameraFilters_LICENSE.txt",
         "rtx-remix-mc/remixbridge.dll", "licenses/RTX-Remix-Minecraft-AMD-Patch_LICENSE.txt",
         "licenses/RTX-Remix-Minecraft-AMD-Patch_NOTICE.txt",
@@ -695,6 +722,42 @@ else:
 for rel in required:
     if not os.path.exists(os.path.join(stage, rel)):
         sys.exit(f"REQUIRED COMPONENT MISSING: {rel}")
+
+# XeFGUnlock.asi patches libxess_fg.dll 1.3.1.78 in memory at U1..U5 (see tools/linux/xefg-unlock); fail the
+# build if the bundled provider is a different build so the unlock cannot silently die.
+if arch == "x86_64":
+    import struct
+    fg_path = os.path.join(stage, "optiscaler", "release", "OptiScaler", "libxess_fg.dll")
+    fg_data = open(fg_path, "rb").read()
+    fg_pe = struct.unpack_from("<I", fg_data, 0x3C)[0]
+    fg_nsec = struct.unpack_from("<H", fg_data, fg_pe + 6)[0]
+    fg_optsz = struct.unpack_from("<H", fg_data, fg_pe + 20)[0]
+    fg_sec = fg_pe + 24 + fg_optsz
+    fg_text = None
+    for _i in range(fg_nsec):
+        _o = fg_sec + _i * 40
+        _vsize, _vaddr, _rsize, _rptr = struct.unpack_from("<IIII", fg_data, _o + 8)
+        if fg_data[_o:_o + 8].rstrip(b"\0") == b".text":
+            fg_text = (_vaddr, _vsize, _rptr)
+            break
+    if fg_text is None:
+        sys.exit("libxess_fg.dll has no .text section")
+
+    def _fg_at(rva, n):
+        if not (fg_text[0] <= rva < fg_text[0] + fg_text[1]):
+            return b""
+        off = fg_text[2] + (rva - fg_text[0])
+        return fg_data[off:off + n]
+
+    for _name, _rva, _want in (
+        ("U1", 0x20DA4F, bytes.fromhex("0F85CC000000")),
+        ("U2", 0x1A5DE4, bytes.fromhex("7409")),
+        ("U3", 0x1A517D, bytes.fromhex("BB03000000")),
+        ("U4", 0x1A45C2, bytes.fromhex("C7876C01000001000000")),
+        ("U5", 0x20973B, bytes.fromhex("B801000000")),
+    ):
+        if _fg_at(_rva, len(_want)) != _want:
+            sys.exit("libxess_fg.dll does not match XeFGUnlock.asi patch site %s (unexpected provider build)" % _name)
 
 bad = []
 for root, _, files in os.walk(stage):

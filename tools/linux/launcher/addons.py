@@ -1,4 +1,5 @@
-"""OpenRR (DLSS Ray Reconstruction) and OptiPatcher addon deployment for the Linux x86_64 OptiScaler route.
+"""OpenRR (DLSS Ray Reconstruction), OptiPatcher addon deployment and upscaling/frame-generation
+options for the Linux x86_64 OptiScaler route.
 
 Upstream Mochizuki's ``install.sh`` stays byte-identical to upstream and handles OptiScaler + DLSSNR-AMD
 (Mochizuki NR). On x86_64 packages, this module overlays ``openrr-amd.asi`` (+ ``openrr-amd/`` +
@@ -6,6 +7,11 @@ Upstream Mochizuki's ``install.sh`` stays byte-identical to upstream and handles
 ``nvngx_dlssd.dll``, patches ``OptiScaler.ini`` spoofing/plugin keys, and appends OpenRR's paths to
 ``dlssnr-amd-install.txt`` so upstream ``install.sh <game> remove`` and ``uninstall.sh`` remove everything
 cleanly.
+
+It also deploys HelixSR Scaler (the bundled GPL-3.0 OptiScaler fork, ``helixsr/scaler/``) together with
+the user's locally built HelixSR runtime (``HelixSR/helixsr.dll`` + optional Preset K / frame generation /
+HLX FSR 4) and writes the upscaler / DLSS preset / frame-generation keys into ``OptiScaler.ini``
+(``apply_upscaler_options``).
 
 It can also deploy OptiScaler + OpenRR without Mochizuki NR (when the user turns NR off and does not have
 ``nvngx_dlssnr.dll``), writing the same ``dlssnr-amd-install.txt`` manifest format.
@@ -635,6 +641,107 @@ def cleanup_openrr_snapshot(snap_dir: Optional[Path]) -> None:
         shutil.rmtree(snap_dir, ignore_errors=True)
 
 
+def snapshot_opti_user_configs(game_dir: Path) -> dict[str, bytes]:
+    """Snapshot the user's OptiScaler.ini / dlssnr-amd.ini before a reinstall replaces them."""
+    game = Path(game_dir)
+    snap: dict[str, bytes] = {}
+    for rel in ("OptiScaler.ini", "dlssnr-amd.ini"):
+        p = game / rel
+        if p.is_file() and not p.is_symlink():
+            try:
+                snap[rel] = p.read_bytes()
+            except OSError:
+                pass
+    return snap
+
+
+def package_gpu_arch_default(pkg_root: Optional[Path]) -> Optional[str]:
+    """When the package ships shaders for a single GPU family, pin it instead of relying on auto-detection."""
+    if not pkg_root:
+        return None
+    base = Path(pkg_root) / "dlssnr-amd"
+    present = [name for name in ("rdna3", "rdna4") if (base / name).is_dir()]
+    return present[0] if len(present) == 1 else None
+
+
+def restore_opti_user_configs(
+    game_dir: Path,
+    snap: Optional[dict[str, bytes]],
+    want_nr: bool,
+    model: Optional[str] = None,
+    style: Optional[str] = None,
+    fresh_hook_point: Optional[str] = None,
+    fresh_arch: Optional[str] = None,
+) -> bool:
+    """Restore configs saved before a reinstall; otherwise apply fresh-install NR defaults.
+
+    Returns True when an existing ``dlssnr-amd.ini`` was restored.
+    """
+    game = Path(game_dir)
+    snap = snap or {}
+    opti = snap.get("OptiScaler.ini")
+    if opti is not None:
+        _atomic_copy_bytes(opti, game / "OptiScaler.ini")
+    if not want_nr:
+        return False
+    ini = game / "dlssnr-amd.ini"
+    default_ini = game / "dlssnr-amd" / "dlssnr-amd.default.ini"
+    old_ini = snap.get("dlssnr-amd.ini")
+    if old_ini is not None:
+        _atomic_copy_bytes(old_ini, ini)
+        if model:
+            _set_ini_key(ini, "Network", "Model", model)
+        if style in ("renodx", "wilsjo2"):
+            _set_ini_key(ini, "RenoDX", "Enabled", "1" if style == "renodx" else "0")
+        if default_ini.parent.is_dir():
+            _atomic_copy_bytes(ini.read_bytes(), default_ini)
+        return True
+    if ini.is_file():
+        changed = False
+        if fresh_hook_point:
+            _set_ini_key(ini, "RenoDX", "NRHookPoint", fresh_hook_point)
+            changed = True
+        if fresh_arch:
+            _set_ini_key(ini, "GPU", "Architecture", fresh_arch)
+            changed = True
+        if changed and default_ini.is_file():
+            default_ini.write_bytes(ini.read_bytes())
+    return False
+
+
+def _install_amd_spoofing(
+    pkg: Package,
+    game: Path,
+    entries: list[str],
+    owned: set[str],
+    owned_dirs: set[str],
+    log: Callable[[str, str], None],
+) -> bool:
+    """Install the bundled AmdSpoofing.asi plugin and its notices; idempotent after upstream install.sh."""
+    root = pkg.root
+    if not root:
+        return False
+    src_asi = root / "optiscaler" / "asi" / "AmdSpoofing.asi"
+    if not src_asi.is_file():
+        return False
+    game = Path(game)
+    target_rel = "OptiScaler/plugins/AmdSpoofing.asi"
+    log_rel = "OptiScaler/plugins/AmdSpoofing.log"
+    if target_rel in owned and (game / target_rel).is_file():
+        if log_rel not in owned:
+            _record_logs(game, (log_rel,), entries, owned)
+        return True
+    _put_dir(game, "OptiScaler/plugins", entries, owned, owned_dirs)
+    _put_file(game, src_asi, target_rel, entries, owned, owned_dirs)
+    for name in ("AmdSpoofing_LICENSE.txt", "AmdSpoofing_SOURCE.txt"):
+        src = root / "optiscaler" / "asi" / name
+        if src.is_file():
+            _put_file(game, src, f"OptiScaler/Licenses/{name}", entries, owned, owned_dirs)
+    _record_logs(game, (log_rel,), entries, owned)
+    log("out", "AmdSpoofing.asi installed into OptiScaler/plugins/ (reports the GPU as an NVIDIA card; LoadAsiPlugins=true).")
+    return True
+
+
 def install_optiscaler_only(pkg: Package, game_dir: Path, log: Callable[[str, str], None]) -> int:
     """Install OptiScaler (without Mochizuki NR) into ``game_dir`` using the same manifest format as upstream ``install.sh``."""
     root = pkg.root
@@ -682,6 +789,7 @@ def install_optiscaler_only(pkg: Package, game_dir: Path, log: Callable[[str, st
         if opti_lic.is_file():
             _put_file(game, opti_lic, "OptiScaler/Licenses/OptiScaler_LICENSE.txt", entries, owned, owned_dirs)
         _put_dir(game, "OptiScaler/plugins", entries, owned, owned_dirs)
+        _install_amd_spoofing(pkg, game, entries, owned, owned_dirs, log)
 
         if (game / "vulkan-1.dll").exists() or (game / "vulkan-1.dll").is_symlink():
             log("out", "Note: the game folder has a vulkan-1.dll of its own; it is left as it is.")
@@ -760,6 +868,8 @@ def apply_optiscaler_addons(
                 except OSError:
                     pass
 
+        _install_amd_spoofing(pkg, game, new_entries, owned, owned_dirs, log)
+
         cjk_font_path: Optional[str] = None
         if want_openrr:
             if not pkg.has_openrr:
@@ -810,6 +920,37 @@ def apply_optiscaler_addons(
                     if stale_dir.is_dir() and not stale_dir.is_symlink():
                         shutil.rmtree(stale_dir, ignore_errors=True)
                         log("out", "Removed legacy %s/." % stale_dir.name)
+            else:
+                # Installing legacy OpenRR (openrr-amd.asi, for the 0.9-based unified OptiScaler): drop
+                # stale OtterRR v2 plugin files so the API-v3 plugin cannot dual-load, and carry its
+                # nvngx_dlssd.dll over to openrr-amd/.
+                for stale_asi in (
+                    plugins / "OtterRR.asi",
+                    game / "plugins" / "OtterRR.asi",
+                ):
+                    if stale_asi.is_file() and not stale_asi.is_symlink():
+                        try:
+                            stale_asi.unlink()
+                            log("out", "Removed stale %s." % stale_asi.relative_to(game))
+                        except OSError:
+                            pass
+                stale_ini = game / "OtterRR.ini"
+                if stale_ini.is_file() and not stale_ini.is_symlink():
+                    try:
+                        stale_ini.unlink()
+                        log("out", "Removed stale OtterRR.ini (legacy OpenRR uses openrr-amd.ini).")
+                    except OSError:
+                        pass
+                stale_rr_dlssd = game / "OtterRR" / "nvngx_dlssd.dll"
+                if stale_rr_dlssd.is_file() and is_pe64_file(stale_rr_dlssd):
+                    try:
+                        legacy_dlssd_saved = stale_rr_dlssd.read_bytes()
+                    except OSError:
+                        legacy_dlssd_saved = None
+                stale_dir = game / "OtterRR"
+                if stale_dir.is_dir() and not stale_dir.is_symlink():
+                    shutil.rmtree(stale_dir, ignore_errors=True)
+                    log("out", "Removed stale OtterRR/ from a previous OtterRR v2 install.")
 
             _put_dir(game, "OptiScaler/plugins", new_entries, owned, owned_dirs)
             _put_file(game, Path(orr_asi_src), f"OptiScaler/plugins/{rr_asi_name}", new_entries, owned, owned_dirs)
@@ -874,7 +1015,7 @@ def apply_optiscaler_addons(
                 if not dlssd_installed and legacy_dlssd_saved is not None:
                     _atomic_copy_bytes(legacy_dlssd_saved, game / rr_dir_name / "nvngx_dlssd.dll")
                     dlssd_installed = True
-                    log("out", f"Migrated nvngx_dlssd.dll from legacy openrr-amd/ to {rr_dir_name}/.")
+                    log("out", f"Migrated nvngx_dlssd.dll from the previous install to {rr_dir_name}/.")
             if not dlssd_installed:
                 log("out", f"Note: nvngx_dlssd.dll (310.9.1.0 / 310.9.16.0) was not found; place or import it into {rr_dir_name}/ for Ray Reconstruction.")
 
@@ -1111,3 +1252,394 @@ def install_rtx_remix_mc(
                     pass
     finally:
         cleanup_openrr_snapshot(openrr_snap)
+
+
+# ---------------------------------------------------------------------------------------------
+# Unified OptiScaler (HelixSR Scaler) + HelixSR runtime + optional DLSS Enabler deployment
+# ---------------------------------------------------------------------------------------------
+# The x86_64 package ships ONE OptiScaler: the official upstream v10 nightly (GPL-3.0), whose in-game
+# Insert menu switches the upscaler, the plugins (OtterRR / CameraFilters / OptiPatcher) and frame
+# generation; End opens NR Control. HelixSR's HLX DLSS (Model E / Preset K) and HLX FSR 4 come from the
+# user's locally built HelixSR runtime, deployed into OptiScaler's custom provider folders
+# (OptiScaler/custom/<name>/dlss or /ffx), which upstream lists in the upscaler combo natively.
+# XeFGUnlock.asi (bundled, GPL-3.0) raises the XeFG ceiling from 2X to 2X-6X in memory.
+HELIXSR_PARAMS = {
+    "hsInt8": ("Int8", ("auto", "on", "off")),
+    "hsDeepReuse": ("DeepReuse", ("auto", "exact", "1:2", "1:4")),
+    "hsWave": ("WaveSize", ("auto", "32", "64")),
+}
+ENABLER_DLL_NAME = "dlss-enabler-headless.dll"
+# XeFG multi-frame unlock plugin (standalone port of OptiScaler's XeFGUnlock + pacing patches).
+# It patches the bundled libxess_fg.dll in memory, so the Insert > Frame Generation XeFG slider
+# offers 2X, 3X, 4X, 5X and 6X on any GPU. Intentionally capped at 6X: the upstream-validated range
+# has the best quality/pacing, and higher multipliers are not exposed.
+XEFG_UNLOCK_ASI = "XeFGUnlock.asi"
+XEFG_MAX_FRAMES = 5  # 5 interpolated frames = 6X ceiling (menu multiplier = N + 1 = 2X..6X)
+HELIXSR_CUSTOM_DLSS = "HLX DLSS"
+HELIXSR_CUSTOM_DLSS_K = "HLX DLSS Preset K"
+HELIXSR_CUSTOM_FSR4 = "HLX FSR 4"
+_HELIXSR_FG_REQUIRED = ("nvexec64.dll", "_nvngx.dll", "nvngx_dlssg.dll")
+
+
+def unified_release_dir(root) -> Optional[Path]:
+    """The package's single OptiScaler release folder."""
+    if not root:
+        return None
+    d = Path(root) / "optiscaler" / "release"
+    return d if (d / "OptiScaler.dll").is_file() and (d / "OptiScaler.ini").is_file() else None
+
+
+def is_unified_optiscaler(root) -> bool:
+    """True when the package ships the unified OptiScaler with HelixSR custom-provider support."""
+    d = unified_release_dir(root)
+    if d is None:
+        return False
+    try:
+        meta = json.loads((Path(root) / "OptiScaler-NR-package.json").read_text(encoding="utf-8"))
+        if meta.get("helixsrCustomVersion") or meta.get("helixsrScalerVersion"):
+            return True
+    except (OSError, ValueError):
+        pass
+    try:
+        return "[helixsr]" in (d / "OptiScaler.ini").read_text(encoding="utf-8", errors="replace").casefold()
+    except OSError:
+        return False
+
+
+def cached_enabler_path(root) -> Optional[Path]:
+    """dlss-enabler-headless.dll cached in the package (imported once by the user)."""
+    if not root:
+        return None
+    p = Path(root) / "optiscaler" / ENABLER_DLL_NAME
+    return p if p.is_file() else None
+
+
+def _trailer_token(path: Path, size: int) -> bytes:
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            if f.tell() < size:
+                return b""
+            f.seek(-size, os.SEEK_END)
+            return f.read(size)[:8].replace(b"\x00", b"")
+    except OSError:
+        return b""
+
+
+def is_built_helixsr_dll(path: Path) -> bool:
+    """True when HelixSR's setup built the network into helixsr.dll (trailer HXSRNET1 / HXSRFG01)."""
+    return _trailer_token(Path(path), 32) in (b"HXSRNET1", b"HXSRFG01")
+
+
+def is_built_hlxfsr4_dll(path: Path) -> bool:
+    """True when HLX FSR 4 carries its built shaders (trailer HLXFSR4D)."""
+    return _trailer_token(Path(path), 24) == b"HLXFSR4D"
+
+
+def inspect_helixsr_source(path) -> dict:
+    """Inspect a local HelixSR folder (or its HelixSR/helixsr.dll): built network, Preset K, FG, HLX FSR 4."""
+    out = {"ok": False, "source": None, "dir": None, "dll": None, "built": False,
+           "presetK": False, "fg": False, "hlxfsr4": None, "reasons": []}
+    if not path:
+        out["reasons"].append("HelixSR folder not set")
+        return out
+    p = Path(os.path.expanduser(str(path)))
+    if p.is_file():
+        if p.name.casefold() != "helixsr.dll":
+            out["reasons"].append("not helixsr.dll")
+            return out
+        hs = p.parent
+        source = hs.parent if hs.name.casefold() == "helixsr" else hs
+    elif p.is_dir():
+        if (p / "HelixSR" / "helixsr.dll").is_file():
+            hs = p / "HelixSR"
+            source = p
+        elif p.name.casefold() == "helixsr" and (p / "helixsr.dll").is_file():
+            hs = p
+            source = p.parent
+        else:
+            out["reasons"].append("HelixSR/helixsr.dll not found")
+            return out
+    else:
+        out["reasons"].append("folder not found: %s" % p)
+        return out
+    dll = hs / "helixsr.dll"
+    built = is_built_helixsr_dll(dll)
+    out.update(source=str(source), dir=str(hs), dll=str(dll), built=built)
+    if not built:
+        out["reasons"].append("helixsr.dll has no network built in (run helixsr-setup.sh once)")
+    k = hs / "k"
+    out["presetK"] = all(
+        (k / n).is_file() for n in ("helixsr.dll", "helixsr_modelk_kernels.pak", "helixsr_modelk_weights.bin")
+    )
+    fg_dir = hs / "helixsr-fg"
+    out["fg"] = (hs / "helixsr_fg.dll").is_file() and all((fg_dir / n).is_file() for n in _HELIXSR_FG_REQUIRED)
+    for cand in (source / "HLX-FSR4" / "amd_fidelityfx_upscaler_dx12.dll",
+                 source / "helixsr-scaler" / "OptiScaler" / "amd_fidelityfx_upscaler_dx12.dll"):
+        if cand.is_file() and is_built_hlxfsr4_dll(cand):
+            out["hlxfsr4"] = str(cand)
+            break
+    out["ok"] = built
+    return out
+
+
+def find_helixsr_source(home) -> Optional[dict]:
+    """Find a built HelixSR folder in the usual places (Downloads / home / Desktop / HelixSR Desktop)."""
+    home = Path(home)
+    data = Path(os.environ.get("XDG_DATA_HOME") or (home / ".local" / "share"))
+    pats_home = (
+        "Downloads/HelixSR*/HelixSR/helixsr.dll",
+        "Downloads/*/HelixSR*/HelixSR/helixsr.dll",
+        "HelixSR*/HelixSR/helixsr.dll",
+        "Desktop/HelixSR*/HelixSR/helixsr.dll",
+        "Desktop/*/HelixSR*/HelixSR/helixsr.dll",
+    )
+    pats_data = (
+        "HelixSR-Desktop/releases/*/HelixSR/helixsr.dll",
+        "HelixSR-Desktop/releases/*/HelixSR*/HelixSR/helixsr.dll",
+    )
+    cands = []
+    try:
+        for pat in pats_home:
+            cands.extend(home.glob(pat))
+        for pat in pats_data:
+            cands.extend(data.glob(pat))
+    except OSError:
+        pass
+
+    def _mtime(x):
+        try:
+            return x.stat().st_mtime
+        except OSError:
+            return 0
+
+    for c in sorted(cands, key=_mtime, reverse=True):
+        info = inspect_helixsr_source(c)
+        if info.get("ok"):
+            return info
+    return None
+
+
+def _ini_key_exists(ini_path: Path, section: str, key: str) -> bool:
+    try:
+        raw = ini_path.read_bytes().decode("utf-8", errors="surrogateescape")
+    except OSError:
+        return False
+    sec = None
+    for line in raw.splitlines():
+        m = re.match(r"^\s*\[([^\]]+)\]", line.lstrip("\ufeff"))
+        if m:
+            sec = m.group(1).casefold()
+            continue
+        if sec == section.casefold() and re.match(r"^\s*" + re.escape(key) + r"\s*=", line, re.IGNORECASE):
+            return True
+    return False
+
+
+def _read_ini_value(ini_path: Path, section: str, key: str) -> Optional[str]:
+    try:
+        raw = ini_path.read_bytes().decode("utf-8", errors="surrogateescape")
+    except OSError:
+        return None
+    sec = None
+    for line in raw.splitlines():
+        m = re.match(r"^\s*\[([^\]]+)\]", line.lstrip("\ufeff"))
+        if m:
+            sec = m.group(1).casefold()
+            continue
+        if sec == section.casefold():
+            e = re.match(r"^\s*" + re.escape(key) + r"\s*=\s*(.*)$", line, re.IGNORECASE)
+            if e:
+                return e.group(1).strip()
+    return None
+
+
+def _write_helixsr_ini(ini_path: Path, opts: dict, kind: str) -> None:
+    """Apply the launcher's HelixSR settings to a deployed helixsr.ini (kind 'e' Model E or 'k' Preset K).
+
+    'auto' leaves the value the user's own helixsr.ini carries untouched.
+    """
+    if not ini_path.is_file():
+        return
+    def chosen(opt_key: str) -> str:
+        spec = HELIXSR_PARAMS.get(opt_key)
+        if not spec:
+            return "auto"
+        val = str(opts.get(opt_key) or "auto").lower()
+        return val if val in spec[1] else "auto"
+
+    int8 = chosen("hsInt8")
+    if int8 in ("on", "off"):
+        _set_ini_key(ini_path, "Upscaling", "Int8", int8)
+    deep = chosen("hsDeepReuse")
+    if deep in ("exact", "1:2", "1:4"):
+        if kind == "k" and _ini_key_exists(ini_path, "Network", "DeepReuse"):
+            _set_ini_key(ini_path, "Network", "DeepReuse", "Exact" if deep == "exact" else deep)
+        else:
+            _set_ini_key(ini_path, "Upscaling", "DeepReuse", deep)
+    wave = chosen("hsWave")
+    if wave in ("32", "64"):
+        _set_ini_key(ini_path, "Compatibility", "WaveSize", wave)
+
+
+def _deploy_helixsr_runtime(pkg: Package, game: Path, info: dict, opts: dict,
+                            log: Callable[[str, str], None]) -> int:
+    """Deploy the user's built HelixSR runtime into OptiScaler's custom provider folders (manifest-tracked).
+
+    Model E        -> OptiScaler/custom/HLX DLSS/dlss/helixsr.dll (+ helixsr.ini)
+    Preset K       -> OptiScaler/custom/HLX DLSS Preset K/dlss/ (k DLL + modelk files + ini)
+    HLX FSR 4      -> OptiScaler/custom/HLX FSR 4/ffx/amd_fidelityfx_upscaler_dx12.dll (own custom FFX
+                      provider; AMD's original OptiScaler/amd_fidelityfx_upscaler_dx12.dll is not replaced,
+                      so stock FSR 4/3/2 stay in the Upscaler list)
+    HLX FSR 4 Full -> OptiScaler/custom/HLX FSR 4 Full/ffx/... (when the user's HelixSR folder has it)
+    """
+    rel_dir = unified_release_dir(pkg.root)
+    if rel_dir is None:
+        log("err", "The package has no OptiScaler release folder.")
+        return 1
+    hs = Path(info["dir"])
+    source = Path(info.get("source") or hs.parent)
+    owned, owned_dirs, _ = _load_manifest_state(game / MANIFEST)
+    new_entries: list[str] = []
+    appended = False
+    try:
+        # 1) HLX DLSS Model E as a custom DLSS (NGX runtime) provider
+        e_rel = "OptiScaler/custom/" + HELIXSR_CUSTOM_DLSS + "/dlss"
+        _put_file(game, Path(info["dll"]), e_rel + "/helixsr.dll", new_entries, owned, owned_dirs)
+        if (hs / "helixsr.ini").is_file():
+            _put_file(game, hs / "helixsr.ini", e_rel + "/helixsr.ini", new_entries, owned, owned_dirs)
+        _write_helixsr_ini(game / e_rel / "helixsr.ini", opts, "e")
+        parts = ["HLX DLSS (Model E)"]
+
+        # 2) HLX DLSS Preset K as its own custom DLSS provider
+        if info.get("presetK"):
+            k = hs / "k"
+            k_rel = "OptiScaler/custom/" + HELIXSR_CUSTOM_DLSS_K + "/dlss"
+            for name in ("helixsr.dll", "helixsr_modelk_kernels.pak", "helixsr_modelk_weights.bin"):
+                _put_file(game, k / name, k_rel + "/" + name, new_entries, owned, owned_dirs)
+            if (k / "helixsr.ini").is_file():
+                _put_file(game, k / "helixsr.ini", k_rel + "/helixsr.ini", new_entries, owned, owned_dirs)
+                _write_helixsr_ini(game / k_rel / "helixsr.ini", opts, "k")
+            parts.append("Preset K")
+
+        # 3) HLX FSR 4 as its own custom FFX provider. AMD's original upscaler DLL in OptiScaler/ stays
+        #    untouched, so the stock FSR 4 / 3 / 2 entries remain in the Upscaler list next to HLX FSR 4.
+        if info.get("hlxfsr4"):
+            _put_file(game, Path(info["hlxfsr4"]),
+                      "OptiScaler/custom/" + HELIXSR_CUSTOM_FSR4 + "/ffx/amd_fidelityfx_upscaler_dx12.dll",
+                      new_entries, owned, owned_dirs)
+            parts.append("HLX FSR 4")
+            # Optional custom providers shipped in the official HelixSR folder (DX12 Full, Vulkan HLX FSR 4)
+            for custom_name in ("HLX FSR 4 Full", "HLX FSR 4"):
+                src_dir = source / "helixsr-scaler" / "OptiScaler" / "custom" / custom_name
+                if src_dir.is_dir():
+                    for sub in sorted(src_dir.rglob("*")):
+                        if sub.is_file():
+                            rel_sub = str(sub.relative_to(src_dir)).replace(os.sep, "/")
+                            _put_file(game, sub, "OptiScaler/custom/" + custom_name + "/" + rel_sub,
+                                      new_entries, owned, owned_dirs)
+                    if custom_name == "HLX FSR 4 Full":
+                        parts.append("HLX FSR 4 Full")
+
+        _append_manifest(game, new_entries)
+        appended = True
+        log("out", "HelixSR runtime deployed into OptiScaler custom providers: %s. "
+                   "Switch between them in game (Insert > Upscaler)." % ", ".join(parts))
+        return 0
+    finally:
+        if not appended and new_entries:
+            try:
+                _append_manifest(game, new_entries)
+            except OSError:
+                pass
+
+
+def apply_upscaler_options(pkg: Package, game_dir: Path, opts: dict, log: Callable[[str, str], None]) -> int:
+    """Deploy the HelixSR runtime into OptiScaler's custom provider folders, XeFGUnlock.asi and the
+    optional DLSS Enabler DLL, then write the upscaler/XeFG keys into ``OptiScaler.ini``.
+    Run before ``apply_optiscaler_addons``.
+    """
+    root = pkg.root
+    if not root:
+        log("err", "Package root not found.")
+        return 1
+    game = Path(game_dir)
+    if not is_unified_optiscaler(root):
+        log("err", "This package's OptiScaler release does not support HelixSR custom providers.")
+        return 1
+    src = opts.get("helixsrDir") or None
+    info = inspect_helixsr_source(src) if src else None
+    if not info or not info.get("ok"):
+        why = "; ".join((info or {}).get("reasons") or []) or "HelixSR folder not set"
+        log("err", "HelixSR runtime not ready (%s). Extract HelixSR 3.4.1, run helixsr-setup.sh once, "
+                   "then pick the HelixSR folder." % why)
+        return 1
+    rc = _deploy_helixsr_runtime(pkg, game, info, opts, log)
+    if rc != 0:
+        return rc
+
+    # Optional DLSS Enabler DLL (multi-frame generation through OptiScaler's Artur's DLSSG / Combo)
+    enabler_src = opts.get("dlssEnabler") or None
+    cache = cached_enabler_path(root)
+    if enabler_src:
+        sp = Path(os.path.expanduser(str(enabler_src)))
+        if not sp.is_file() or sp.suffix.lower() != ".dll":
+            log("err", "DLSS Enabler DLL not found or not a .dll file: %s" % sp)
+            return 1
+        try:
+            cache_dir = Path(root) / "optiscaler"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            cache = cache_dir / ENABLER_DLL_NAME
+            _atomic_copy_file(sp, cache)
+            log("out", "Cached %s in the package." % ENABLER_DLL_NAME)
+        except OSError as e:
+            log("err", "Could not cache %s: %s" % (ENABLER_DLL_NAME, e))
+            return 1
+    if cache is not None and cache.is_file():
+        owned, owned_dirs, _ = _load_manifest_state(game / MANIFEST)
+        new_entries: list[str] = []
+        try:
+            _put_file(game, cache, "OptiScaler/" + ENABLER_DLL_NAME, new_entries, owned, owned_dirs)
+        finally:
+            if new_entries:
+                _append_manifest(game, new_entries)
+        log("out", "DLSS Enabler deployed: OptiScaler/%s (in game: Insert > Frame Generation, FG Nvngx = "
+                   "Artur's DLSSG or Combo, multiplier 3X-6X)." % ENABLER_DLL_NAME)
+
+    # XeFG multi-frame unlock plugin (patches libxess_fg.dll in memory at runtime so the XeFG
+    # multiplier is no longer clamped to 2X on non-Intel cards).
+    plugin_src = Path(root) / "optiscaler" / "asi" / XEFG_UNLOCK_ASI
+    plugin_deployed = False
+    if plugin_src.is_file():
+        owned, owned_dirs, _ = _load_manifest_state(game / MANIFEST)
+        new_entries: list[str] = []
+        try:
+            _put_file(game, plugin_src, "OptiScaler/plugins/" + XEFG_UNLOCK_ASI, new_entries, owned, owned_dirs)
+            plugin_deployed = True
+        finally:
+            if new_entries:
+                _append_manifest(game, new_entries)
+
+    ini = game / "OptiScaler.ini"
+    if not ini.is_file():
+        log("err", "OptiScaler.ini not found in %s." % game)
+        return 1
+    # Pre-select HLX DLSS (Model E); keep a previous choice of Model E / Preset K across reinstalls.
+    cur_up = (_read_ini_value(ini, "Upscalers", "Dx12Upscaler") or "auto").strip()
+    if cur_up not in (HELIXSR_CUSTOM_DLSS, HELIXSR_CUSTOM_DLSS_K):
+        _set_ini_key(ini, "Upscalers", "Dx12Upscaler", HELIXSR_CUSTOM_DLSS)
+    # XeFG unlock settings (read by XeFGUnlock.asi next to OptiScaler.ini). Capped at 6X: in game
+    # the Insert > Frame Generation XeFG slider offers 2X, 3X, 4X, 5X and 6X.
+    _set_ini_key(ini, "XeFG", "UnlockMFG", "true")
+    _set_ini_key(ini, "XeFG", "MaxInterpolatedFrames", str(XEFG_MAX_FRAMES))
+    _set_ini_key(ini, "XeFG", "ExtraPacing", "true")
+    _set_ini_key(ini, "Plugins", "LoadAsiPlugins", "true")
+    log("out", "Unified OptiScaler configured: in game press Insert to switch upscaler "
+               "(HLX DLSS / HLX DLSS Preset K / HLX FSR 4 in the Upscaler list), plugins (OtterRR tab) and "
+               "frame generation; End opens NR Control.")
+    if plugin_deployed:
+        log("out", "XeFG multi-frame unlock active (2X-6X): Insert > Frame Generation, FG Output = XeFG, "
+                   "pick any multiplier from 2X to 6X.")
+    else:
+        log("out", "This package does not bundle XeFGUnlock.asi; XeFG stays at 2X.")
+    return 0
