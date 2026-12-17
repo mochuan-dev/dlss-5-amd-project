@@ -172,9 +172,10 @@ class Package:
 
     @property
     def opensr_version(self) -> str:
-        if self.meta.get("openSrVersion"):
-            return str(self.meta["openSrVersion"])
-        return "0.1.0plus1" if self.has_opensr else ""
+        ver = self.meta.get("opensrVersion") or self.meta.get("openSrVersion")
+        if ver:
+            return str(ver)
+        return "0.1.2plus1" if self.has_opensr else ""
 
     def enabler_status(self) -> dict:
         """User-imported dlss-enabler-headless.dll cached in this package (multi-frame generation)."""
@@ -289,10 +290,10 @@ class Package:
             "version": self.version,
             "upstreamVersion": self.upstream_version,
             "openrr": {"available": self.has_openrr, "version": self.openrr_version},
+            "opensr": {"available": self.has_opensr, "version": self.opensr_version},
             "cameraFilters": {"available": self.has_camera_filters, "version": self.camera_filters_version},
             "rtxRemixMc": {"available": self.has_rtx_remix_mc, "version": self.rtx_remix_mc_version},
             "optipatcher": self.has_optipatcher,
-            "opensr": {"available": self.has_opensr, "version": self.opensr_version},
             "enabler": self.enabler_status(),
             "routes": self.routes(),
             "models": list(MODELS),

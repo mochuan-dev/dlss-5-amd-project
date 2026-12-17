@@ -525,41 +525,42 @@ with zipfile.ZipFile(src) as z:
             shutil.copyfileobj(r, w)
 PY
 
-        # CameraFilters (CameraFilters.asi + licenses)
-        # OpenSR (TheAutomatic/OpenSR pinned release): opensr-amd.asi + opensr-amd/{shaders,shaders-gfx11,lang}
-        # + licence copies in licenses/. Requires the user's own nvngx_dlss.dll at runtime (not bundled).
         python3 - "$opensr_zip" "$stage" <<'PY'
-import os, shutil, sys, zipfile
-src, stage = sys.argv[1], sys.argv[2]
-lic_names = ("OpenSR_LICENSE.txt", "OpenSR_NOTICE.txt", "OpenSR_MIT-PERMISSION.md", "OpenSR_THIRD_PARTY.md")
-staged_lic = False
+import shutil, sys, zipfile
+from pathlib import Path, PurePosixPath
+
+src, stage = sys.argv[1], Path(sys.argv[2])
 with zipfile.ZipFile(src) as z:
     for info in z.infolist():
-        n = info.filename.replace("\\", "/")
-        if n.endswith("/"):
+        name = PurePosixPath(info.filename.replace("\\", "/"))
+        if name.is_absolute() or ".." in name.parts:
+            sys.exit(f"unsafe entry in OpenSR archive: {name}")
+        if info.is_dir():
             continue
-        parts = n.split("/")
-        if n.startswith("/") or ".." in parts:
-            sys.exit("unsafe entry in OpenSR archive: %s" % n)
-        if n == "OptiScaler/plugins/opensr-amd.asi":
-            target = os.path.join(stage, "optiscaler", "asi", "opensr-amd.asi")
-        elif n.startswith("opensr-amd/"):
-            target = os.path.join(stage, *parts)
-            if len(parts) == 2 and parts[1] in lic_names:
-                lic_dir = os.path.join(stage, "licenses")
-                os.makedirs(lic_dir, exist_ok=True)
-                with z.open(info) as r, open(os.path.join(lic_dir, parts[1]), "wb") as w:
-                    shutil.copyfileobj(r, w)
-                staged_lic = True
+        if name == PurePosixPath("OptiScaler/plugins/opensr-amd.asi"):
+            target = stage / "optiscaler/asi/opensr-amd.asi"
+        elif name.parts and name.parts[0] == "opensr-amd":
+            if name == PurePosixPath("opensr-amd/lang/fonts/NotoSansCJKsc-Regular.ttf"):
+                if (stage / "dlssnr-amd/lang/fonts/NotoSansCJKsc-Regular.ttf").is_file():
+                    continue
+            target = stage / name
         else:
             continue
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        with z.open(info) as r, open(target, "wb") as w:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with z.open(info) as r, target.open("wb") as w:
             shutil.copyfileobj(r, w)
-if not staged_lic:
-    sys.exit("OpenSR archive missing licence files")
+licenses = stage / "licenses"
+licenses.mkdir(exist_ok=True)
+for license_file in (stage / "opensr-amd").glob("OpenSR_*"):
+    if license_file.is_file():
+        shutil.copy2(license_file, licenses / license_file.name)
 PY
+        if ! is_pe64 "$stage/optiscaler/asi/opensr-amd.asi"; then
+            echo "OpenSR archive missing valid x86_64 opensr-amd.asi" >&2
+            return 1
+        fi
 
+        # CameraFilters (CameraFilters.asi + licenses)
         python3 - "$camera_filters_zip" "$stage" <<'PY'
 import os, shutil, sys, zipfile
 src, stage = sys.argv[1], sys.argv[2]
@@ -686,7 +687,7 @@ meta = {
     "upstreamRelease": url,
     "optiscalerVersion": opti_ver if is64 else None,
     "openrrVersion": openrr_ver if is64 else None,
-    "openSrVersion": opensr_ver if is64 else None,
+    "opensrVersion": opensr_ver if is64 else None,
     "cameraFiltersVersion": cf_ver if is64 else None,
     "rtxRemixMcVersion": rtx_mc_ver if is64 else None,
     "optipatcher": is64,
@@ -723,6 +724,7 @@ if arch == "x86_64":
         "licenses/OpenSR_LICENSE.txt", "licenses/OpenSR_NOTICE.txt",
         "licenses/OpenSR_MIT-PERMISSION.md", "licenses/OpenSR_THIRD_PARTY.md",
         "optiscaler/asi/CameraFilters.asi", "optiscaler/asi/OptiPatcher.asi",
+        "opensr-amd/shaders", "opensr-amd/shaders-gfx11",
         "optiscaler/asi/XeFGUnlock.asi", "licenses/XeFGUnlock_SOURCE.txt",
         "licenses/FORK_NOTICE.md",
         "licenses/OptiPatcher_SOURCE.txt", "licenses/CameraFilters_LICENSE.txt",

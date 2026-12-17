@@ -845,7 +845,7 @@ function renderDetail() {
   let upscaleSec = '';
   const opensrAvail = !!(p.opensr && p.opensr.available);
   if (f.route === 'optiscaler' && opensrAvail) {
-    const opensrVer = (p.opensr && p.opensr.version) || '0.1.0plus1';
+    const opensrVer = (p.opensr && p.opensr.version) || '0.1.2plus1';
     const enbCached = !!(S.info && S.info.package && S.info.package.enabler && S.info.package.enabler.cached);
     const enbOn = !!(f.dlssEnabler.trim() || enbCached);
     upscaleSec = `<section class="section"><div class="section-head"><h3>${esc(t('sec_upscale'))}</h3></div>

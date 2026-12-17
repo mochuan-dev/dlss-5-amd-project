@@ -282,6 +282,7 @@ class TestDetection(unittest.TestCase):
         self.assertEqual(library.detect_install(d), {
             "installed": False, "route": None, "entries": 0, "foreign": None,
             "model": None, "style": None, "nr": False, "openrr": False, "cameraFilters": False,
+            "opensr": False,
             "optipatcher": False, "openrrSpoof": "auto",
         })
 
@@ -787,7 +788,7 @@ class TestUpdates(unittest.TestCase):
                 mgr._state.update(manifest={"presetsOverlay": {}}, checkedAt=1)
                 observed = []
 
-                def apply_one(key, *args, transfer):
+                def apply_one(key, *args, transfer, bulk):
                     observed.append((key, transfer.cancellable))
                     transfer.begin_commit()
                     return True
@@ -804,8 +805,65 @@ class TestUpdates(unittest.TestCase):
                     result = mgr.apply(target, transfer=transfer)
                 self.assertFalse(result.get("cancelled"))
                 self.assertEqual(result["updated"], [key for key, _ in observed])
-                self.assertEqual(len(observed), 1 if target != "all" else 6)
+                self.assertEqual(len(observed), 1 if target != "all" else 7)
                 self.assertTrue(all(cancellable for _, cancellable in observed))
+
+    def test_opensr_accepts_launcher_repository_release_asset(self):
+        with tempfile.TemporaryDirectory() as td:
+            mgr = updates.UpdateManager(Path(td), None)
+            asset = f"https://github.com/{updates.REPO_OWNER}/{updates.REPO_NAME}/releases/download/v1/OpenSR.zip"
+            doc = {"schema": 1, "opensr": {"url": asset, "version": "1.0.0", "sha256": "a" * 64}}
+            self.assertEqual(mgr._validate_manifest(doc)["opensr"]["url"], asset)
+
+    def test_bulk_apply_skips_plugins_omitted_by_community_manifest(self):
+        with tempfile.TemporaryDirectory() as td:
+            mgr = updates.UpdateManager(Path(td), None)
+            url = "https://example.org/manifest.json"
+            mgr.set_sources(url)
+            with patch.object(updates, "_network_disabled", return_value=False), \
+                 patch.object(updates, "_http_get_bytes", return_value=(200, b'{"schema":1}', {})) as fetch:
+                result = mgr.apply("all")
+                self.assertEqual(fetch.call_args.args[0], url)
+                self.assertEqual(result["status"]["state"], "ok")
+                for key in ("openrr", "opensr", "cameraFilters"):
+                    self.assertIn(key, result["skipped"])
+                    self.assertNotIn(key, result["errors"])
+                with self.assertRaisesRegex(ValueError, "No manifest entry for opensr"):
+                    mgr.apply("opensr")
+
+    def test_bulk_apply_reports_invalid_plugin_from_community_manifest(self):
+        with tempfile.TemporaryDirectory() as td:
+            mgr = updates.UpdateManager(Path(td), None)
+            mgr.set_sources("https://example.org/manifest.json")
+            doc = {
+                "schema": 1,
+                "opensr": {"version": "0.1.2plus2", "url": "https://example.org/OpenSR.zip", "sha256": "malformed"},
+            }
+            with patch.object(updates, "_network_disabled", return_value=False), \
+                 patch.object(updates, "_http_get_bytes", return_value=(200, json.dumps(doc).encode(), {})):
+                result = mgr.apply("all")
+                self.assertEqual(result["status"]["state"], "ok")
+                self.assertNotIn("opensr", result["skipped"])
+                self.assertEqual(result["errors"]["opensr"], "Invalid manifest entry for opensr.")
+
+    def test_bulk_apply_skips_omitted_plugins_from_same_version_cached_manifest(self):
+        with tempfile.TemporaryDirectory() as td:
+            pkg = Package(None)
+            mgr = updates.UpdateManager(Path(td), pkg)
+            mgr.set_sources("https://example.org/manifest.json")
+            mgr._state.update(
+                manifest={"schema": 1, "launcher": {}},
+                manifestEtag='"old"',
+                manifestLauncherVersion=pkg.version,
+            )
+            with patch.object(updates, "_network_disabled", return_value=False), \
+                 patch.object(updates, "_http_get_bytes", return_value=(304, None, {})) as fetch:
+                result = mgr.apply("all")
+                self.assertEqual(fetch.call_args.kwargs["etag"], '"old"')
+                self.assertEqual(result["status"]["state"], "ok")
+                for key in ("openrr", "opensr", "cameraFilters"):
+                    self.assertIn(key, result["skipped"])
+                    self.assertNotIn(key, result["errors"])
 
     def test_cancel_interrupts_blocked_download_without_mirror_fallback(self):
         transfer = updates.UpdateTransfer()
@@ -1323,6 +1381,7 @@ class TestUpdates(unittest.TestCase):
             (pkg_root / "OptiScaler-NR-package.json").write_text(json.dumps({
                 "version": "2.1.1-alpha6", "arch": "x86_64", "bits": 64,
                 "upstreamVersion": "0.1.0m8", "openrrVersion": "0.1.7.1plus6", "cameraFiltersVersion": "1.1.2m1",
+                "opensrVersion": "0.1.2plus1",
             }), encoding="utf-8")
             (pkg_root / "optiscaler" / "release" / "OptiScaler.dll").write_bytes(b"OPTI")
             (pkg_root / "dlssnr-amd" / "lang" / "zh-CN.txt").write_text("zh", encoding="utf-8")
@@ -1335,6 +1394,8 @@ class TestUpdates(unittest.TestCase):
             struct.pack_into("<H", pe_buf, 0x98, 0x020B)
             pe64 = bytes(pe_buf)
             (pkg_root / "optiscaler" / "asi" / "openrr-amd.asi").write_bytes(pe64)
+            (pkg_root / "optiscaler" / "asi" / "opensr-amd.asi").write_bytes(pe64)
+            (pkg_root / "opensr-amd" / "shaders").mkdir(parents=True)
             (pkg_root / "optiscaler" / "asi" / "CameraFilters.asi").write_bytes(pe64)
             (pkg_root / "optiscaler" / "asi" / "OptiPatcher.asi").write_bytes(pe64)
             (pkg_root / "optiscaler" / "asi" / "dlssnr-amd.asi").write_bytes(pe64)
@@ -1407,6 +1468,31 @@ class TestUpdates(unittest.TestCase):
                 zf.writestr("compat.json", json.dumps({"component": "cameraFilters", "layoutSchema": 2}))
             with self.assertRaises(ValueError):
                 mgr._stage_camera_filters_archive(bad_cf_zip.getvalue(), "1.2.0", hashlib.sha256(bad_cf_zip.getvalue()).hexdigest(), "2026-12-02")
+
+            osr_buf = _io.BytesIO()
+            with zipfile.ZipFile(osr_buf, "w") as zf:
+                zf.writestr("OptiScaler/plugins/opensr-amd.asi", pe64)
+                zf.writestr("opensr-amd/shaders/ae.spv", b"SPV")
+            osr_bytes = osr_buf.getvalue()
+            osr_sha = hashlib.sha256(osr_bytes).hexdigest()
+            self.assertTrue(mgr._stage_opensr_archive(osr_bytes, "0.1.2plus2", osr_sha, "2026-12-17"))
+            osr_override = mgr.active_opensr_override()
+            self.assertEqual(osr_override["version"], "0.1.2plus2")
+            self.assertEqual((osr_override["assetsDir"] / "shaders/ae.spv").read_bytes(), b"SPV")
+            mgr.reset("opensr")
+            self.assertIsNone(mgr.active_opensr_override())
+
+            osr_flat_buf = _io.BytesIO()
+            with zipfile.ZipFile(osr_flat_buf, "w") as zf:
+                zf.writestr("opensr-amd.asi", pe64)
+                zf.writestr("opensr-amd/shaders/ae.spv", b"SPV")
+            osr_flat = osr_flat_buf.getvalue()
+            with patch.dict(mgr.pkg.meta, {"opensrVersion": ""}):
+                self.assertTrue(mgr._stage_opensr_archive(
+                    osr_flat, "0.1.2plus2", hashlib.sha256(osr_flat).hexdigest(), "2026-12-17"
+                ))
+                osr_override = mgr.active_opensr_override()
+                self.assertEqual(osr_override["asiPath"], osr_override["path"] / "opensr-amd.asi")
 
             # 2) DLSSNR tar.gz hot-update overlays bundled optiscaler/release & CJK lang, activates, checks layoutSchema & resets
             self.assertGreaterEqual(updates.MAX_DLSSNR_ARCHIVE_BYTES, 512 * 1024 * 1024)
@@ -2486,11 +2572,12 @@ class TestAddons(unittest.TestCase):
             self.assertEqual(library.ini_value(doom_ini_full, "Spoofing", "Vulkan"), "true")
             self.assertEqual(library.ini_value(doom_ini_full, "Spoofing", "VulkanExtensionSpoofing"), "true")
 
-    def test_has_native_dlssd_ignores_openrr_dir(self):
+    def test_has_native_dlssd_ignores_plugin_dirs(self):
         with tempfile.TemporaryDirectory() as td:
             game = Path(td) / "Game"
             make_pe(game / "openrr-amd" / "nvngx_dlssd.dll", 64)
             make_pe(game / "OtterRR" / "nvngx_dlssd.dll", 64)
+            make_pe(game / "opensr-amd" / "nvngx_dlssd.dll", 64)
             self.assertFalse(library.has_native_dlssd(game))
             make_pe(game / "Plugins" / "x86_64" / "nvngx_dlssd.dll", 64)
             self.assertTrue(library.has_native_dlssd(game))
@@ -3026,11 +3113,12 @@ class E2E(unittest.TestCase):
             self.assertEqual("optiscaler" in routes, bits == 64)
             self.assertEqual("rtx-remix-mc" in routes, bits == 64)
             self.assertEqual(meta.has_openrr, bits == 64)
+            self.assertEqual(meta.has_opensr, bits == 64)
             self.assertEqual(meta.has_camera_filters, bits == 64)
             self.assertEqual(meta.has_optipatcher, bits == 64)
             self.assertEqual(meta.has_rtx_remix_mc, bits == 64)
             self.assertEqual(meta.has_opensr, bits == 64)
-            self.assertEqual(meta.opensr_version, meta.meta.get("openSrVersion") or "" if bits == 64 else "")
+            self.assertEqual(meta.opensr_version, (meta.meta.get("opensrVersion") or meta.meta.get("openSrVersion") or "") if bits == 64 else "")
 
             g64 = home / "Games" / "Game 64"
             make_pe(g64 / "Game64.exe", 64, 200000)
