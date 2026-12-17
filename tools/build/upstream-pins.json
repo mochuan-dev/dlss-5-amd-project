@@ -89,12 +89,12 @@
       "x86_64": {
         "archiveName": "RedOtter-dlssnr-linux64-0.1.1sp7-rdna3-local.tar.gz",
         "archiveUrl": "https://github.com/mochuan-dev/dlss-5-amd-project/releases/download/v2.3.4-rdna3-test/RedOtter-dlssnr-linux64-0.1.1sp7-rdna3-local.tar.gz",
-        "archiveSha256": "07b1e44dd31f075121aa2e8e9a1a9235a507120ccdc85992eb4486a35689453a"
+        "archiveSha256": "98b1210c934e7f6e9cb3789342f5ddc5b57b75b16b7f340fc492bf1918f7632f"
       },
       "i686": {
         "archiveName": "DLSSNR-AMD-Vulkan-Linux-0.1.1sp7-rdna3-local-i686.tar.gz",
         "archiveUrl": "https://github.com/mochuan-dev/dlss-5-amd-project/releases/download/v2.3.4-rdna3-test/DLSSNR-AMD-Vulkan-Linux-0.1.1sp7-rdna3-local-i686.tar.gz",
-        "archiveSha256": "d888dbdb1d6d3fd724466c1529de5cb858496339921bb285def7b0a79ff8f568"
+        "archiveSha256": "475c79fd7466b359aaebfd2832f8301273732a66b7e47ed102924f0d8f94bd3e"
       }
     },
     "langArchiveName": "DLSSNR-AMD-lang-CJK-0.1.1-alpha-hotfix.zip",
