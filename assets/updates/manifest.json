@@ -1,89 +1,98 @@
 {
   "schema": 1,
-  "generated": "2026-12-17",
+  "generated": "2026-12-24",
   "launcher": {
     "stable": {
-      "version": "2.3.4",
-      "tag": "v2.3.4",
-      "url": "https://github.com/TheAutomatic/dlss-5-amd-project/releases/tag/v2.3.4",
-      "winUpdateUrl": "https://github.com/TheAutomatic/dlss-5-amd-project/releases/download/v2.3.4/OptiScalerNR-Launcher-Update-Windows.zip",
-      "winUpdateSha256": "5c4972e857ffd0446ebc5f3041f3fea45a049ccffc4786435952ee0e5af0a56f",
-      "linuxUpdateUrl": "https://github.com/TheAutomatic/dlss-5-amd-project/releases/download/v2.3.4/OptiScalerNR-Launcher-Update-Linux.tar.gz",
-      "linuxUpdateSha256": "ffb95aa7ecd2576ae325638de8b84485f145977120d8ed32582fac2428e9d682"
+      "version": "2.3.5",
+      "tag": "v2.3.5",
+      "url": "https://github.com/TheAutomatic/dlss-5-amd-project/releases/tag/v2.3.5",
+      "winUpdateUrl": "https://github.com/TheAutomatic/dlss-5-amd-project/releases/download/v2.3.5/OptiScalerNR-Launcher-Update-Windows.zip",
+      "winUpdateSha256": "b358d74ab0b54ed4d6e5a82dd8cd92c531e279714661527f76120786d6832051",
+      "linuxUpdateUrl": "https://github.com/TheAutomatic/dlss-5-amd-project/releases/download/v2.3.5/OptiScalerNR-Launcher-Update-Linux.tar.gz",
+      "linuxUpdateSha256": "a1b6459be343b5e86385f5a5056ece0b55def1f936bc3817db72a355bb2705ef"
     },
     "prerelease": {
-      "version": "2.3.4",
-      "tag": "v2.3.4",
-      "url": "https://github.com/TheAutomatic/dlss-5-amd-project/releases/tag/v2.3.4",
-      "winUpdateUrl": "https://github.com/TheAutomatic/dlss-5-amd-project/releases/download/v2.3.4/OptiScalerNR-Launcher-Update-Windows.zip",
-      "winUpdateSha256": "5c4972e857ffd0446ebc5f3041f3fea45a049ccffc4786435952ee0e5af0a56f",
-      "linuxUpdateUrl": "https://github.com/TheAutomatic/dlss-5-amd-project/releases/download/v2.3.4/OptiScalerNR-Launcher-Update-Linux.tar.gz",
-      "linuxUpdateSha256": "ffb95aa7ecd2576ae325638de8b84485f145977120d8ed32582fac2428e9d682"
+      "version": "2.3.5",
+      "tag": "v2.3.5",
+      "url": "https://github.com/TheAutomatic/dlss-5-amd-project/releases/tag/v2.3.5",
+      "winUpdateUrl": "https://github.com/TheAutomatic/dlss-5-amd-project/releases/download/v2.3.5/OptiScalerNR-Launcher-Update-Windows.zip",
+      "winUpdateSha256": "b358d74ab0b54ed4d6e5a82dd8cd92c531e279714661527f76120786d6832051",
+      "linuxUpdateUrl": "https://github.com/TheAutomatic/dlss-5-amd-project/releases/download/v2.3.5/OptiScalerNR-Launcher-Update-Linux.tar.gz",
+      "linuxUpdateSha256": "a1b6459be343b5e86385f5a5056ece0b55def1f936bc3817db72a355bb2705ef"
     }
   },
   "optipatcher": {
     "version": "v0.42-rolling",
-    "updated": "2026-12-14",
+    "updated": "2026-12-24",
     "url": "https://github.com/optiscaler/OptiPatcher/releases/download/rolling/OptiPatcher.asi",
-    "sha256": "c8fc02b5d0a43cb1c7701d207127b8d303d802b8a3e0c0b4e8e12158233dbd90",
+    "sha256": "eb8f742de819ed031e3a89b166d15b53cbc6b07d9c79bd938e8b498b33564c4c",
     "minLauncherVersion": "2.1.1-alpha4"
   },
   "launcherOverrides": {
-    "revision": 2026121401,
-    "updated": "2026-12-14",
+    "revision": 2026122301,
+    "updated": "2026-12-23",
     "count": 9,
     "url": "https://raw.githubusercontent.com/TheAutomatic/dlss-5-amd-project/v2.0/assets/compatibility/launcher-overrides.json",
-    "sha256": "daf839f6e821d222fe69e3c02dd207e37c8e4e384f50c503bbab333f6fbc7589",
+    "sha256": "ae670496799b1c84f2cd0c64c789b168f5f57d1624501ded28dcffe8aa6a3236",
     "minLauncherVersion": "2.1.1-alpha4"
   },
   "presetsOverlay": {
-    "revision": 2026121403,
-    "updated": "2026-12-14",
-    "extraCount": 21,
+    "revision": 2026122301,
+    "updated": "2026-12-23",
+    "extraCount": 28,
     "url": "https://raw.githubusercontent.com/TheAutomatic/dlss-5-amd-project/v2.0/assets/updates/presets-overlay.json",
-    "sha256": "3f00c175894901c4628c179230a0d630266f1b3b3206c932582e31cb3b82b278",
-    "minLauncherVersion": "2.1.1-alpha5"
+    "sha256": "4d112540c407e6765a264c30f1c2f6696563606472a875a5a1f0badb1f15eb15",
+    "minLauncherVersion": "2.3.6"
+  },
+  "communityPresets": {
+    "schema": 1,
+    "enabled": true,
+    "indexUrls": [
+      "https://raw.githubusercontent.com/TheAutomatic/dlss-5-amd-project/v2.0/assets/community/presets.json"
+    ],
+    "tagsUrl": "https://raw.githubusercontent.com/TheAutomatic/dlss-5-amd-project/v2.0/assets/community/tags.json",
+    "relayEndpoint": "https://nr.klang.top",
+    "relayStatus": "healthy",
+    "minLauncherVersion": "2.3.3"
   },
   "dlssnr": {
-    "version": "0.1.1sp7",
+    "version": "0.1.1sp9",
     "layoutSchema": 2,
-    "updated": "2026-12-17",
-    "win64Url": "https://github.com/TheAutomatic/DLSSNR-AMD/releases/download/v0.1.1sp7/RedOtter-dlssnr-win64-0.1.1sp7.zip",
-    "win64Sha256": "66badfc3f60ea394d42d7a3273d5dbae622767bb191be7c5801fc4d76f6b4f5d",
-    "win32Url": "https://github.com/TheAutomatic/DLSSNR-AMD/releases/download/v0.1.1sp7/DLSSNR-AMD-Vulkan-Windows-0.1.1sp7-preview-i686.zip",
-    "win32Sha256": "7aeb96bb504f97dd59838d95199500882ada6ea7b82592c85e78ccdb357eadca",
-    "linux64Url": "https://github.com/TheAutomatic/DLSSNR-AMD/releases/download/v0.1.1sp7/RedOtter-dlssnr-linux64-0.1.1sp7.tar.gz",
-    "linux64Sha256": "009bef31233436660ee39cc28f884d9ed08a0e3cd94f6203d8e488f0bd819d4d",
-    "linux32Url": "https://github.com/TheAutomatic/DLSSNR-AMD/releases/download/v0.1.1sp7/DLSSNR-AMD-Vulkan-Linux-0.1.1sp7-i686.tar.gz",
-    "linux32Sha256": "947e1a14a481e321347b7b4cb436a03d6c4eb672b57f75e0ad47f50d3a0decc0",
-    "releaseUrl": "https://github.com/TheAutomatic/DLSSNR-AMD/releases/tag/v0.1.1sp7",
+    "updated": "2026-12-23",
+    "win64Url": "https://github.com/TheAutomatic/DLSSNR-AMD/releases/download/v0.1.1sp9/RedOtter-dlssnr-win64-0.1.1sp9.zip",
+    "win64Sha256": "bc6996b77681fd7946fde8d4447a992b2796e2926cb98ae486915db1582819ea",
+    "linux64Url": "https://github.com/TheAutomatic/DLSSNR-AMD/releases/download/v0.1.1sp9/RedOtter-dlssnr-linux64-0.1.1sp9.tar.gz",
+    "linux64Sha256": "fc7bbc2e985aefe8f1ad00928a53bbe88e1c64be4229c4d462600ee4edd18306",
+    "linux32Url": "https://github.com/TheAutomatic/DLSSNR-AMD/releases/download/v0.1.1sp9/DLSSNR-AMD-Vulkan-Linux-0.1.1sp9-i686.tar.gz",
+    "linux32Sha256": "48cef8a3954ffff8c556c746b1a62e0ed67e79a0629d2400a49838ef9720ccef",
+    "releaseUrl": "https://github.com/TheAutomatic/DLSSNR-AMD/releases/tag/v0.1.1sp9",
     "minLauncherVersion": "2.3.1-alpha1"
   },
   "openrr": {
-    "version": "2.0.1",
+    "version": "2.0.2",
     "layoutSchema": 2,
-    "updated": "2026-12-14",
-    "url": "https://github.com/TheAutomatic/OtterRR/releases/download/v2.0.1/OtterRR-v2.0.1.zip",
-    "sha256": "d6981b1cbc07afd0d144e3160dc0e5ebbb1745365d89b4138c04888c672da6d7",
-    "releaseUrl": "https://github.com/TheAutomatic/OtterRR/releases/tag/v2.0.1",
+    "updated": "2026-12-23",
+    "url": "https://github.com/TheAutomatic/OtterRR/releases/download/v2.0.2/OtterRR-v2.0.2.zip",
+    "sha256": "7cb787b19fdcd09902da3ee0c551ceed399549c7214106dfb1cd164e733ccf38",
+    "releaseUrl": "https://github.com/TheAutomatic/OtterRR/releases/tag/v2.0.2",
     "minLauncherVersion": "2.3.1-alpha1"
   },
   "opensr": {
-    "version": "0.1.2plus1",
+    "version": "0.1.2plus2",
     "layoutSchema": 1,
-    "updated": "2026-12-16",
-    "url": "https://github.com/TheAutomatic/OpenSR/releases/download/v0.1.2plus1/OpenSR-v0.1.2plus1-OptiScaler.zip",
-    "sha256": "fa05bcb61fcf2b2aae527eb129c45ec0f1c7a976deec4de619db867a848ffccf",
-    "releaseUrl": "https://github.com/TheAutomatic/OpenSR/releases/tag/v0.1.2plus1",
+    "updated": "2026-12-23",
+    "url": "https://github.com/TheAutomatic/OpenSR/releases/download/v0.1.2plus2/OpenSR-v0.1.2plus2-OptiScaler.zip",
+    "sha256": "c3cf2e0bf9563b5544fc6cf13913529f6357a1a98a3059c32892a1c6ee145c79",
+    "releaseUrl": "https://github.com/TheAutomatic/OpenSR/releases/tag/v0.1.2plus2",
     "minLauncherVersion": "2.1.1-alpha6"
   },
   "cameraFilters": {
-    "version": "4.0.1",
+    "version": "4.1.2",
     "layoutSchema": 1,
-    "updated": "2026-12-15",
-    "url": "https://github.com/D-PhoebeFOX/CameraFilters/releases/download/v4.0.1/CameraFilters-v4.0.1-win64.zip",
-    "sha256": "56cf6749f7a08ed1b785e389026db5b9dde179b440f453f272c3e45f635016ad",
-    "releaseUrl": "https://github.com/D-PhoebeFOX/CameraFilters/releases/tag/v4.0.1",
+    "updated": "2026-12-21",
+    "url": "https://github.com/D-PhoebeFOX/CameraFilters/releases/download/v4.1.2/CameraFilters-v4.1.2-win64.zip",
+    "sha256": "439733a4a1d3356786ab6c555a11cef6c688f41c76f111b68726793410072783",
+    "releaseUrl": "https://github.com/D-PhoebeFOX/CameraFilters/releases/tag/v4.1.2",
     "minLauncherVersion": "2.2.0-alpha"
   },
   "rtxRemixMc": {
@@ -105,11 +114,11 @@
     "minLauncherVersion": "2.2.0-alpha5"
   },
   "components": {
-    "dlssnr": "0.1.1sp7",
-    "openrr": "2.0.1",
-    "opensr": "0.1.2plus1",
-    "cameraFilters": "4.0.1",
-    "optiscaler": "v10.0.0-pre1_20261217_ce7aba6e",
+    "dlssnr": "0.1.1sp9",
+    "openrr": "2.0.2",
+    "opensr": "0.1.2plus2",
+    "cameraFilters": "4.1.2",
+    "optiscaler": "v10.0.0-pre1_20261223_95629fa3",
     "rtxRemixMc": "0.1.1-amd.4",
     "redrt": "0.2.0"
   }

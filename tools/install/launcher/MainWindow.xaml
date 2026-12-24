@@ -752,7 +752,7 @@
                 </DockPanel>
                 <Grid>
                   <Border x:Name="MochiCard" Style="{StaticResource Card}">
-                    <Grid>
+                    <Grid Grid.IsSharedSizeScope="True">
                       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                       <DockPanel>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="8,0,0,0">
@@ -765,7 +765,10 @@
                           <Button x:Name="RelockMochiMcBtn" Style="{DynamicResource CardAction}" Margin="0,0,8,0" Content="重新锁定" Visibility="Collapsed"
                                   local:DialogTheme.Icon="M 3.75 7.25 H 12.25 V 13.75 H 3.75 Z M 5.5 7.25 V 5 A 2.5 2.5 0 0 1 10.5 5 V 7.25"/>
                           <Button x:Name="MochiHotkeysButton" Style="{DynamicResource CardAction}" Margin="0,0,8,0"/>
-                          <Button x:Name="MochiShareCodeButton" Style="{DynamicResource CardAction}"/>
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" SharedSizeGroup="MochiRightCol"/></Grid.ColumnDefinitions>
+                            <Button x:Name="MochiShareCodeButton" Style="{DynamicResource CardAction}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"/>
+                          </Grid>
                         </StackPanel>
                         <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                           <CheckBox x:Name="MochiCheck" Style="{DynamicResource ToggleSwitch}" Content="mochizuki" FontWeight="SemiBold" FontSize="13.5" VerticalAlignment="Center" IsChecked="True" IsEnabled="True"/>
@@ -774,17 +777,23 @@
                       </DockPanel>
                       <TextBlock x:Name="MochiDescription" Grid.Row="1" Style="{StaticResource Caption}" Margin="52,6,0,0"/>
                       <TextBlock x:Name="MochiMcWarningText" Grid.Row="2" FontSize="12" Foreground="{DynamicResource ThemeMuted}" Margin="52,6,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
-                      <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="52,10,0,0">
-                        <Border x:Name="MochiBadge" Style="{StaticResource Badge}" HorizontalAlignment="Left" VerticalAlignment="Center">
-                          <StackPanel Orientation="Horizontal"><Ellipse Width="6" Height="6" Margin="0,0,5,0" Fill="{Binding Foreground, ElementName=MochiReason}"/><TextBlock x:Name="MochiReason" FontSize="11" Foreground="{DynamicResource ThemeMuted}"/></StackPanel>
-                        </Border>
-                        <StackPanel x:Name="MochiHotkeyHint" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
-                          <TextBlock Text="·" FontSize="11" Foreground="{DynamicResource ThemeFaint}" Margin="7,0,7,0" VerticalAlignment="Center"/>
-                          <TextBlock x:Name="MochiHotkeyHintPrefix" FontSize="11" Foreground="{DynamicResource ThemeMuted}" VerticalAlignment="Center"/>
-                          <StackPanel x:Name="MochiHotkeyHintCaps" Orientation="Horizontal" VerticalAlignment="Center"/>
-                          <TextBlock x:Name="MochiHotkeyHintSuffix" FontSize="11" Foreground="{DynamicResource ThemeMuted}" VerticalAlignment="Center"/>
+                      <DockPanel Grid.Row="3" Margin="52,10,0,0">
+                        <Grid DockPanel.Dock="Right" VerticalAlignment="Center" Margin="8,0,0,0">
+                          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" SharedSizeGroup="MochiRightCol"/></Grid.ColumnDefinitions>
+                          <Button x:Name="CommunityPresetsButton" Style="{DynamicResource CardAction}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Visibility="Collapsed"/>
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                          <Border x:Name="MochiBadge" Style="{StaticResource Badge}" HorizontalAlignment="Left" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal"><Ellipse Width="6" Height="6" Margin="0,0,5,0" Fill="{Binding Foreground, ElementName=MochiReason}"/><TextBlock x:Name="MochiReason" FontSize="11" Foreground="{DynamicResource ThemeMuted}"/></StackPanel>
+                          </Border>
+                          <StackPanel x:Name="MochiHotkeyHint" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                            <TextBlock Text="·" FontSize="11" Foreground="{DynamicResource ThemeFaint}" Margin="7,0,7,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="MochiHotkeyHintPrefix" FontSize="11" Foreground="{DynamicResource ThemeMuted}" VerticalAlignment="Center"/>
+                            <StackPanel x:Name="MochiHotkeyHintCaps" Orientation="Horizontal" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="MochiHotkeyHintSuffix" FontSize="11" Foreground="{DynamicResource ThemeMuted}" VerticalAlignment="Center"/>
+                          </StackPanel>
                         </StackPanel>
-                      </StackPanel>
+                      </DockPanel>
                     </Grid>
                   </Border>
                 </Grid>
@@ -1068,10 +1077,9 @@
                       <WrapPanel>
                         <Button x:Name="PresetLibraryButton" Style="{DynamicResource PrimaryButton}" Height="30" Padding="12,0" Margin="0,0,8,0" FontSize="12"
                                 local:DialogTheme.Icon="M 8 2 L 9.8 5.8 L 14 6.4 L 11 9.3 L 11.7 13.5 L 8 11.5 L 4.3 13.5 L 5 9.3 L 2 6.4 L 6.2 5.8 Z"/>
-                        <Button x:Name="StyleOutButton" Style="{DynamicResource CardAction}" Height="30" Margin="0,0,8,0"
-                                local:DialogTheme.Icon="M 8 10 V 2.5 M 5 5.5 L 8 2.5 L 11 5.5 M 3 8.5 V 13.5 H 13 V 8.5"/>
-                        <Button x:Name="StyleInButton" Style="{DynamicResource CardAction}" Height="30" FontWeight="SemiBold"
-                                local:DialogTheme.Icon="M 8 2.5 V 10 M 5 7 L 8 10 L 11 7 M 3 8.5 V 13.5 H 13 V 8.5"/>
+                        <Button x:Name="CommunityPresetsCardButton" Style="{DynamicResource WorkshopAccentButton}" Height="30" Padding="12,0" Margin="0,0,8,0" FontSize="12" Visibility="Collapsed"/>
+                        <Button x:Name="StyleInButton" Style="{DynamicResource GhostButton}" Height="30" Padding="12,0" FontWeight="SemiBold"
+                                local:DialogTheme.Icon="M 3 5.5 H 12.5 M 9.5 2.5 L 12.5 5.5 L 9.5 8.5 M 13 10.5 H 3.5 M 6.5 7.5 L 3.5 10.5 L 6.5 13.5"/>
                       </WrapPanel>
                     </StackPanel>
                   </Border>

@@ -515,7 +515,7 @@ class TestApiSecurity(unittest.TestCase):
     def test_presets_api(self):
         status, info = self.c.call("/api/info")
         self.assertEqual(status, 200)
-        self.assertEqual(len(info["presets"]), 36)
+        self.assertEqual(len(info["presets"]), 43)
         self.assertTrue(len(info["presetCategories"]) >= 10)
         self.assertTrue(all(p["author"] == "Al菲比" for p in info["presets"]))
 
@@ -559,6 +559,20 @@ class TestApiSecurity(unittest.TestCase):
         self.assertIn("[Layer1]", updated)
         self.assertIn("[Layer2]", updated)
         self.assertNotIn("[Layer3]", updated)
+
+        # P1-02: /api/preset/export returns pure ZIP for CF presets without leaking local CameraFilters.ini
+        import io, zipfile
+        cf_file = folder / "CameraFilters.ini"
+        cf_file.write_bytes("[CameraFilters]\r\nLanguage=2\r\n[Games]\r\nSecret=1\r\n".encode("utf-16"))
+        status, zbytes = self.c.call("/api/preset/export?id=steam:1001&preset=al-feibi-stellar-blade-realistic", raw=True)
+        self.assertEqual(status, 200)
+        with zipfile.ZipFile(io.BytesIO(zbytes)) as zf:
+            self.assertEqual(sorted(zf.namelist()), ["CameraFilters.ini", "dlssnr-amd.ini"])
+            exported_cf = zf.read("CameraFilters.ini").decode("utf-16")
+            self.assertNotIn("Language=2", exported_cf)
+            self.assertNotIn("Secret=1", exported_cf)
+            self.assertIn("Enable=1", exported_cf)
+        cf_file.unlink()
 
         # Cleanup created files so later tests stay isolated
         ini.unlink()
@@ -655,6 +669,10 @@ class TestPresets(unittest.TestCase):
         original = [pr for pr in presets.PRESETS if not pr.get("tierZh") and pr["id"] not in {
             "al-feibi-wuwa-cutscene", "al-feibi-silver-palace-hyperreal",
             "al-feibi-silver-palace-hyperreal-2",
+            "al-feibi-stellar-blade-realistic", "al-feibi-nte-realistic",
+            "al-feibi-silver-palace-hyperreal-3", "al-feibi-silver-palace-natural",
+            "al-feibi-crimson-desert-natural", "al-feibi-wuwa-hyperreal-cg",
+            "al-feibi-wuwa-hyperreal-texture",
         }]
         self.assertEqual(len(original), 15)
         valid_cats = {c["id"] for c in presets.CATEGORIES} - {"all"}
@@ -1119,6 +1137,97 @@ class TestUpdates(unittest.TestCase):
         bad_ini = copy.deepcopy(good)
         bad_ini["presets"][0]["iniSource"] = "[EvilSection]\nFoo=Bar\n"
         self.assertIsNone(presets.validate_overlay(bad_ini))
+        # Reject disallowed CameraFilters keys or sections
+        bad_cf = copy.deepcopy(good)
+        bad_cf["presets"][0]["cameraFiltersIni"] = "[CameraFilters]\nEnable=1\nCjkFontPath=C:\\evil.ttf\n"
+        self.assertIsNone(presets.validate_overlay(bad_cf))
+        bad_cf_sec = copy.deepcopy(good)
+        bad_cf_sec["presets"][0]["cameraFiltersIni"] = "[Games]\nfoo=bar\n"
+        self.assertIsNone(presets.validate_overlay(bad_cf_sec))
+
+    def test_new_phoebe_presets_and_camera_filters_merge(self):
+        here = Path(__file__).resolve()
+        ov_candidate = here.parents[3] / "assets" / "updates" / "presets-overlay.json" if len(here.parents) > 3 else None
+        ov_path = ov_candidate if (ov_candidate is not None and ov_candidate.is_file()) else None
+        if ov_path is not None:
+            ov_doc = json.loads(ov_path.read_text(encoding="utf-8"))
+            self.assertEqual(ov_doc["revision"], 2026122301)
+            self.assertEqual(len(ov_doc["presets"]), 28)
+            self.assertIsNotNone(presets.validate_overlay(ov_doc))
+            cf_presets = [p for p in ov_doc["presets"][-7:] if p.get("cameraFiltersIni")]
+            self.assertEqual(len(cf_presets), 6)
+        self.assertFalse(presets.get_preset("al-feibi-crimson-desert-natural", ov_path).get("cameraFiltersIni"))
+        self.assertTrue(presets.get_preset("al-feibi-stellar-blade-realistic", ov_path).get("cameraFiltersIni"))
+        self.assertEqual(presets.detect_category({"exe": r"D:\Games\SB\SB-Win64-Shipping.exe"}), "stellar-blade")
+        self.assertEqual(presets.detect_category({"exe": r"D:\Games\CrimsonDesert\CrimsonDesert.exe"}), "crimson-desert")
+        with tempfile.TemporaryDirectory() as td:
+            game = Path(td)
+            (game / "dlssnr-amd.ini").write_text("[Network]\r\nModel=CC_SMALL_FP8\r\nHotkey=Ctrl+F11\r\n", encoding="utf-8")
+            existing_cf = (
+                "[CameraFilters]\r\n"
+                "Enable=0\r\n"
+                "Language=1\r\n"
+                "CjkFontPath=C:\\字体\\custom.ttf\r\n"
+                "AutoApplyPreset=1\r\n"
+                "SharpenAmount=1\r\n"
+                "\r\n"
+                "[Games]\r\n"
+                "MyGame=KeepMe\r\n"
+            ).encode("utf-16")
+            (game / "CameraFilters.ini").write_bytes(existing_cf)
+            res = presets.apply_preset_to_game(game, "al-feibi-stellar-blade-realistic", ov_path)
+            self.assertTrue(res["cameraFiltersApplied"])
+            self.assertTrue(res["cameraFiltersMissingPlugin"])
+            self.assertEqual(len(list(game.glob("CameraFilters.ini.bak-*"))), 1)
+            raw_cf = (game / "CameraFilters.ini").read_bytes()
+            self.assertTrue(raw_cf.startswith(b"\xff\xfe"))
+            text_cf = raw_cf.decode("utf-16")
+            self.assertIn("Enable=1\r\n", text_cf)
+            self.assertIn("SharpenAmount=5\r\n", text_cf)
+            self.assertIn("Language=1\r\n", text_cf)
+            self.assertIn("CjkFontPath=C:\\字体\\custom.ttf\r\n", text_cf)
+            self.assertIn("AutoApplyPreset=1\r\n", text_cf)
+            self.assertIn("[Games]\r\nMyGame=KeepMe", text_cf)
+            nr_text = (game / "dlssnr-amd.ini").read_text(encoding="utf-8")
+            self.assertIn("Style Grade Acceleration=1", nr_text)
+            self.assertIn("NRSpatialCenterX=", nr_text)
+            self.assertIn("Hotkey=Ctrl+F11", nr_text)
+            # P2-06: repeated apply must be byte-for-byte idempotent (no growing blank CRLF)
+            cf_after_1 = (game / "CameraFilters.ini").read_bytes()
+            presets.apply_preset_to_game(game, "al-feibi-stellar-blade-realistic", ov_path)
+            cf_after_2 = (game / "CameraFilters.ini").read_bytes()
+            self.assertEqual(len(cf_after_1), len(cf_after_2))
+            self.assertEqual(cf_after_1, cf_after_2)
+            # P2-05: diagnostic keys stripped from shipped CF presets
+            cf_lower = cf_after_1.decode("utf-16").lower()
+            for diag_key in ("shaderdump=", "shaderhotreload=", "perflog=", "gputiming=", "hdrhistogram=", "debugview=", "huddebug="):
+                self.assertNotIn(diag_key, cf_lower)
+            # P2-10: accurate summary/requiredModels derived from iniSource (incl. active Layer1)
+            nte = presets.get_preset("al-feibi-nte-realistic")
+            self.assertEqual(nte["summaryZh"], "CC_SMALL_FP8")
+            self.assertEqual(list(nte["requiredModels"]), ["CC_SMALL_FP8.bin"])
+            cd = presets.get_preset("al-feibi-crimson-desert-natural")
+            self.assertEqual(cd["summaryZh"], "CC_SMALL_FP8_OPTIMIZED")
+            self.assertIn("CC_SMALL_FP8_OPTIMIZED.bin", cd["requiredModels"])
+            # P2-11: legacy OptimizedLayers migrated cleanly in presets.py
+            nte_res = presets.apply_preset_bytes(b"[Network]\nModel=CC_SMALL_FP8\n[CC_SILVER_AARDWOLD_OPTIMIZED]\nLayers=1\n", nte)
+            self.assertIn(b"[CC_SILVER_AARDWOLD_OPTIMIZED]\nLayers=3", nte_res)
+            self.assertNotIn(b"OptimizedLayers=3", nte_res)
+            # P2-06: strict decode rejects corrupt/GBK CameraFilters.ini without clobbering
+            bad_gbk = "[CameraFilters]\r\nCjkFontPath=C:\\中文\\font.ttf\r\n".encode("gbk")
+            (game / "CameraFilters.ini").write_bytes(bad_gbk)
+            nr_before_fail = (game / "dlssnr-amd.ini").read_bytes()
+            with self.assertRaises(ValueError):
+                presets.apply_preset_to_game(game, "al-feibi-stellar-blade-realistic", ov_path)
+            # P1-03: NR must stay untouched when CF preflight fails
+            self.assertEqual((game / "dlssnr-amd.ini").read_bytes(), nr_before_fail)
+            self.assertEqual((game / "CameraFilters.ini").read_bytes(), bad_gbk)
+            # P1-03: symlink CameraFilters.ini fails preflight without modifying NR
+            (game / "CameraFilters.ini").unlink()
+            (game / "CameraFilters.ini").symlink_to(game / "missing-target.ini")
+            with self.assertRaises(ValueError):
+                presets.apply_preset_to_game(game, "al-feibi-stellar-blade-realistic", ov_path)
+            self.assertEqual((game / "dlssnr-amd.ini").read_bytes(), nr_before_fail)
 
     def test_entry_script_recovers_interrupted_launcher_rename(self):
         with tempfile.TemporaryDirectory() as td:
@@ -2000,6 +2109,80 @@ class TestUpdates(unittest.TestCase):
             self.assertIsNone(mgr.active_dlssnr_override())
             pkg.meta["upstreamVersion"] = "0.1.0m9"
 
+            # Dual-repo (dlss-5-amd-project + RedOtter) and dual-archive transition allowlist
+            self.assertTrue(updates._is_allowed_manifest_target_url(
+                "launcherArchive",
+                "https://github.com/TheAutomatic/dlss-5-amd-project/releases/download/v2.3.5/OptiScalerNR-Launcher-Update-Linux.tar.gz",
+            ))
+            self.assertTrue(updates._is_allowed_manifest_target_url(
+                "launcherArchive",
+                "https://github.com/TheAutomatic/RedOtter/releases/download/v2.4.0/OptiScalerNR-Launcher-Update-Linux.tar.gz",
+            ))
+            self.assertTrue(updates._is_allowed_manifest_target_url(
+                "launcherArchive",
+                "https://github.com/TheAutomatic/RedOtter/releases/download/v2.4.0/RedOtter-Launcher-Update-Linux.tar.gz",
+            ))
+            self.assertFalse(updates._is_allowed_manifest_target_url(
+                "launcherArchive",
+                "https://github.com/TheAutomatic/OtherRepo/releases/download/v2.4.0/RedOtter-Launcher-Update-Linux.tar.gz",
+            ))
+            self.assertFalse(updates._is_allowed_manifest_target_url(
+                "launcherArchive",
+                "https://github.com/evil/RedOtter/releases/download/v2.4.0/RedOtter-Launcher-Update-Linux.tar.gz",
+            ))
+            self.assertFalse(updates._is_allowed_manifest_target_url(
+                "launcherArchive",
+                "https://github.com/TheAutomatic/RedOtter/releases/download/v2.4.0/Other.tar.gz",
+            ))
+            self.assertTrue(updates._is_allowed_manifest_target_url(
+                "launcherOverrides",
+                "https://raw.githubusercontent.com/TheAutomatic/RedOtter/v2.0/assets/compatibility/launcher-overrides.json",
+            ))
+            self.assertTrue(updates._is_allowed_manifest_target_url(
+                "presetsOverlay",
+                "https://raw.githubusercontent.com/TheAutomatic/RedOtter/v2.0/assets/updates/presets-overlay.json",
+            ))
+            self.assertTrue(updates._is_allowed_manifest_target_url(
+                "launcher",
+                "https://github.com/TheAutomatic/RedOtter/releases/tag/v2.4.0",
+            ))
+            self.assertFalse(updates._is_allowed_manifest_target_url(
+                "launcherOverrides",
+                "https://raw.githubusercontent.com/evil/RedOtter/v2.0/assets/compatibility/launcher-overrides.json",
+            ))
+            self.assertEqual(
+                updates._extract_launcher_tag_from_location("https://github.com/TheAutomatic/dlss-5-amd-project/releases/tag/v2.3.5"),
+                "v2.3.5",
+            )
+            self.assertEqual(
+                updates._extract_launcher_tag_from_location("https://github.com/TheAutomatic/RedOtter/releases/tag/v2.4.0"),
+                "v2.4.0",
+            )
+            self.assertIsNone(
+                updates._extract_launcher_tag_from_location("https://github.com/evil/RedOtter/releases/tag/v2.4.0")
+            )
+            self.assertTrue(updates._is_allowed_launcher_latest_redirect("https://github.com/TheAutomatic/RedOtter/releases/latest"))
+            self.assertFalse(updates._is_allowed_launcher_latest_redirect("https://github.com/evil/RedOtter/releases/latest"))
+
+            # Official manifest accepts RedOtter release tag URL and new archive name
+            renamed_doc = mgr._validate_manifest({
+                "schema": 1,
+                "launcher": {
+                    "stable": {
+                        "version": "2.4.0",
+                        "tag": "v2.4.0",
+                        "url": "https://github.com/TheAutomatic/RedOtter/releases/tag/v2.4.0",
+                        "linuxUpdateUrl": "https://github.com/TheAutomatic/RedOtter/releases/download/v2.4.0/RedOtter-Launcher-Update-Linux.tar.gz",
+                        "linuxUpdateSha256": "c" * 64,
+                    }
+                },
+            })
+            self.assertEqual(renamed_doc["launcher"]["stable"]["url"], "https://github.com/TheAutomatic/RedOtter/releases/tag/v2.4.0")
+            self.assertEqual(
+                renamed_doc["launcher"]["stable"]["linuxUpdateUrl"],
+                "https://github.com/TheAutomatic/RedOtter/releases/download/v2.4.0/RedOtter-Launcher-Update-Linux.tar.gz",
+            )
+
             # Custom manifest disables in-app launcher self-update even if linuxUpdateUrl is present
             mgr.set_sources("https://community.example.org/manifest.json", {"dlssnr": "gitlab"})
             custom_doc = mgr._validate_manifest({
@@ -2571,6 +2754,82 @@ class TestAddons(unittest.TestCase):
             self.assertEqual(library.ini_value(doom_ini_full, "Spoofing", "Dxgi"), "true")
             self.assertEqual(library.ini_value(doom_ini_full, "Spoofing", "Vulkan"), "true")
             self.assertEqual(library.ini_value(doom_ini_full, "Spoofing", "VulkanExtensionSpoofing"), "true")
+
+    def test_openrr_full_spoof_default(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            exes = addons.load_openrr_full_spoof_exes()
+            self.assertIn("CrimsonDesert.exe", exes)
+
+            g_cd = root / "CrimsonDesert"
+            g_cd.mkdir()
+            (g_cd / "CrimsonDesert.exe").write_bytes(b"MZ")
+            self.assertEqual(addons.find_openrr_full_spoof_exe(g_cd), "CrimsonDesert.exe")
+
+            g_cd_lower = root / "CrimsonDesertLower"
+            g_cd_lower.mkdir()
+            (g_cd_lower / "crimsondesert.exe").write_bytes(b"MZ")
+            self.assertEqual(addons.find_openrr_full_spoof_exe(g_cd_lower), "crimsondesert.exe")
+
+            g_other = root / "Other"
+            g_other.mkdir()
+            (g_other / "Cyberpunk2077.exe").write_bytes(b"MZ")
+            self.assertIsNone(addons.find_openrr_full_spoof_exe(g_other))
+
+            # Fast-path via exe_name skips directory scanning.
+            self.assertEqual(
+                addons.find_openrr_full_spoof_exe(None, exe_name="crimsondesert.exe"),
+                "crimsondesert.exe",
+            )
+            self.assertIsNone(
+                addons.find_openrr_full_spoof_exe(g_cd, exe_name="Cyberpunk2077.exe"),
+            )
+
+            # Package-bundled launcher-overrides.json takes precedence (including explicit empty list).
+            pkg_root = root / "pkg"
+            pkg_root.mkdir()
+            (pkg_root / "launcher-overrides.json").write_text(
+                json.dumps({"schema": 1, "revision": 2026122301, "openRrFullSpoofExes": ["CustomSpoofGame.exe"]}),
+                encoding="utf-8",
+            )
+            (g_other / "CustomSpoofGame.exe").write_bytes(b"MZ")
+            self.assertEqual(addons.find_openrr_full_spoof_exe(g_other, pkg_root), "CustomSpoofGame.exe")
+            self.assertIsNone(addons.find_openrr_full_spoof_exe(g_cd, pkg_root))
+
+            (pkg_root / "launcher-overrides.json").write_text(
+                json.dumps({"schema": 1, "revision": 2026122302, "openRrFullSpoofExes": []}),
+                encoding="utf-8",
+            )
+            self.assertIsNone(addons.find_openrr_full_spoof_exe(g_other, pkg_root))
+            self.assertIsNone(addons.find_openrr_full_spoof_exe(g_cd, pkg_root))
+
+            # server.App.public_game exposes defaultOpenrrSpoof for the web UI.
+            app = App(Package(None), State(root / "state.json"), home=root)
+            self.assertEqual(
+                app.public_game({
+                    "id": "steam:1", "source": "steam", "name": "Crimson Desert",
+                    "folder": str(g_cd), "installDir": str(g_cd), "exe": "CrimsonDesert.exe",
+                    "status": {"installed": False, "openrr": False, "openrrSpoof": "auto"},
+                })["defaultOpenrrSpoof"],
+                "full",
+            )
+            self.assertEqual(
+                app.public_game({
+                    "id": "steam:2", "source": "steam", "name": "Cyberpunk 2077",
+                    "folder": str(g_other), "installDir": str(g_other), "exe": "Cyberpunk2077.exe",
+                    "status": {"installed": False, "openrr": False, "openrrSpoof": "auto"},
+                })["defaultOpenrrSpoof"],
+                "auto",
+            )
+            # Fallback to folder scan when exe is absent.
+            self.assertEqual(
+                app.public_game({
+                    "id": "steam:3", "source": "steam", "name": "Crimson Desert",
+                    "folder": str(g_cd), "installDir": str(g_cd),
+                    "status": {"installed": False, "openrr": False, "openrrSpoof": "auto"},
+                })["defaultOpenrrSpoof"],
+                "full",
+            )
 
     def test_has_native_dlssd_ignores_plugin_dirs(self):
         with tempfile.TemporaryDirectory() as td:
@@ -3243,7 +3502,10 @@ class E2E(unittest.TestCase):
                                 "opensr-amd/shaders-gfx11/rdna3.txt", "opensr-amd/lang/zh-CN.txt"):
                         self.assertTrue((own / rel).is_file(), rel)
                         self.assertEqual((own / rel).read_bytes(), (pkg / rel).read_bytes(), rel)
-                    self.assertFalse((own / "OptiScaler" / "custom").exists())
+                    # The OptiScaler archive ships custom/Custom Plugins README.txt; only legacy HelixSR entries must be gone.
+                    self.assertFalse((own / "OptiScaler" / "custom" / "HLX DLSS").exists())
+                    self.assertFalse((own / "OptiScaler" / "custom" / "HLX FSR 4").exists())
+                    self.assertFalse((own / "OptiScaler" / "custom" / "HLX FSR 4 Full").exists())
                     self.assertEqual((own / "OptiScaler" / "amd_fidelityfx_upscaler_dx12.dll").read_bytes(),
                                      (pkg / "optiscaler" / "release" / "OptiScaler" / "amd_fidelityfx_upscaler_dx12.dll").read_bytes())
                     self.assertEqual((own / "OptiScaler" / addons.ENABLER_DLL_NAME).read_bytes(), enabler.read_bytes())

@@ -173,6 +173,7 @@ static class LauncherSmoke
             }
             var type = asm.GetType("OptScalerNR.Launcher.MainController", true);
             CheckPreferences(type, args[1]);
+            CheckOpenRrFullSpoofOverrides(asm, args[1]);
             var classify = type.GetMethod("ClassifyGpu", BindingFlags.Static | BindingFlags.NonPublic);
             foreach (var sample in new[] {
                 new[] { "AMD Radeon RX 9070 XT", "Rdna4" }, new[] { "AMD Radeon RX 7900 XTX", "Rdna3" },
@@ -196,11 +197,19 @@ static class LauncherSmoke
             WaitForInspection();
 
             var list = (ListBox)Find("GameList");
+            CheckOpenRrFullSpoofController(asm);
             if (args.Length > 3 && args[3] == "community-links") {
                 Invoke("SetTheme", "light");
                 Invoke("SetLanguage", "zh");
                 ((Button)Find("SettingsTab")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Pump(150);
                 Shot("community-links-light-zh", false);
+                return FinishSmoke();
+            }
+            if (args.Length > 3 && args[3] == "openrr-spoof") {
+                return FinishSmoke();
+            }
+            if (args.Length > 3 && args[3] == "community-presets") {
+                CheckCommunityPresets(asm);
                 return FinishSmoke();
             }
             if (args.Length > 3 && args[3] == "proxy-modes") {
@@ -634,6 +643,7 @@ static class LauncherSmoke
             CheckGameBitness(args[1]);
             CheckHardwareSelection();
             CheckCommunityLinks();
+            CheckCommunityPresets(asm);
             CheckUeBootstrapperAndTriage(args[1]);
             CheckUpdatesCenter();
         }
@@ -958,6 +968,102 @@ static class LauncherSmoke
                 Check(File.Exists(Path.Combine(stagedV2Dir, "dlssnr-amd", "aco", "rdna4", "d3d12_outer.nra")), "StageDlssnrZips schema-2 contains aco/rdna4/d3d12_outer.nra");
                 Check(File.Exists(Path.Combine(stagedV2Dir, "dlssnr-amd", "aco", "rdna3", "d3d12_outer.nra")), "StageDlssnrZips schema-2 contains aco/rdna3/d3d12_outer.nra");
                 Check(!File.Exists(Path.Combine(stagedV2Dir, "dlssnr-amd", "aco", "d3d12_outer.nra")), "StageDlssnrZips schema-2 activation leaves zero stale aco/d3d12_outer.nra");
+
+                var hasWin32Method = updType.GetMethod("HasBundledWin32Compat", BindingFlags.Static | BindingFlags.Public);
+                Check(hasWin32Method != null, "HasBundledWin32Compat exists");
+                if (hasWin32Method != null)
+                {
+                    var pe32 = new byte[4096];
+                    pe32[0] = 0x4D; pe32[1] = 0x5A;
+                    pe32[0x3C] = 0x80;
+                    pe32[0x80] = 0x50; pe32[0x81] = 0x45;
+                    pe32[0x84] = 0x4C; pe32[0x85] = 0x01;
+                    pe32[0x94] = 0x02; pe32[0x95] = 0x00;
+                    pe32[0x96] = 0x22; pe32[0x97] = 0x20;
+                    pe32[0x98] = 0x0B; pe32[0x99] = 0x01;
+                    var bundledZip64 = BuildSmokeZip(
+                        new[]
+                        {
+                            "optiscaler/asi/dlssnr-amd.asi",
+                            "optiscaler/asi/nr_present_probe.exe",
+                            "dlssnr-amd/shaders/t.spv",
+                            "dlssnr-amd/aco/rdna4/d3d12_outer.nra",
+                            "dlssnr-amd/aco/rdna3/d3d12_outer.nra",
+                            "compat.json",
+                            "reshade/ReShade32.dll",
+                            "reshade/dlssnr_amd.addon32",
+                            "reshade/vk-override/implicit_layer/ReShade32.json",
+                            "dxvk/x86/d3d9.dll",
+                            "dxvk/x86/dxgi.dll",
+                            "vulkan/x86/vulkan-1.dll",
+                            "vulkan/x86/Vulkan-Loader-LICENSE.txt",
+                            "vulkan/x86/Vulkan-Loader-PATCHES.diff",
+                        },
+                        new[]
+                        {
+                            pe64, dummyDll, dummySpv, dummySpv, dummySpv, compatV2,
+                            pe32, pe32, dummySpv, pe32, pe32, pe32, dummySpv, dummySpv,
+                        });
+                    var partialBundled = BuildSmokeZip(
+                        new[] { "optiscaler/asi/dlssnr-amd.asi", "reshade/ReShade32.dll", "reshade/dlssnr_amd.addon32" },
+                        new[] { pe64, pe32, pe32 });
+                    var corruptPeBundled = BuildSmokeZip(
+                        new[]
+                        {
+                            "optiscaler/asi/dlssnr-amd.asi",
+                            "reshade/ReShade32.dll",
+                            "reshade/dlssnr_amd.addon32",
+                            "reshade/vk-override/implicit_layer/ReShade32.json",
+                            "dxvk/x86/d3d9.dll",
+                            "dxvk/x86/dxgi.dll",
+                            "vulkan/x86/vulkan-1.dll",
+                            "vulkan/x86/Vulkan-Loader-LICENSE.txt",
+                            "vulkan/x86/Vulkan-Loader-PATCHES.diff",
+                        },
+                        new[] { pe64, pe32, pe64, dummySpv, pe32, pe32, pe32, dummySpv, dummySpv });
+                    Check(!(bool)hasWin32Method.Invoke(null, new object[] { zip64V2 }), "HasBundledWin32Compat returns false for 64-only zip");
+                    Check(!(bool)hasWin32Method.Invoke(null, new object[] { partialBundled }), "HasBundledWin32Compat returns false for partial zip");
+                    Check(!(bool)hasWin32Method.Invoke(null, new object[] { corruptPeBundled }), "HasBundledWin32Compat returns false when 32-bit slot holds PE64");
+                    Check((bool)hasWin32Method.Invoke(null, new object[] { bundledZip64 }), "HasBundledWin32Compat returns true for complete bundled zip");
+                    var largePe32 = new byte[9 * 1024 * 1024];
+                    Buffer.BlockCopy(pe32, 0, largePe32, 0, pe32.Length);
+                    var largeBundledZip64 = BuildSmokeZip(
+                        new[]
+                        {
+                            "optiscaler/asi/dlssnr-amd.asi",
+                            "optiscaler/asi/nr_present_probe.exe",
+                            "dlssnr-amd/shaders/t.spv",
+                            "dlssnr-amd/aco/rdna4/d3d12_outer.nra",
+                            "dlssnr-amd/aco/rdna3/d3d12_outer.nra",
+                            "compat.json",
+                            "reshade/ReShade32.dll",
+                            "reshade/dlssnr_amd.addon32",
+                            "reshade/vk-override/implicit_layer/ReShade32.json",
+                            "dxvk/x86/d3d9.dll",
+                            "dxvk/x86/dxgi.dll",
+                            "vulkan/x86/vulkan-1.dll",
+                            "vulkan/x86/Vulkan-Loader-LICENSE.txt",
+                            "vulkan/x86/Vulkan-Loader-PATCHES.diff",
+                        },
+                        new[]
+                        {
+                            pe64, dummyDll, dummySpv, dummySpv, dummySpv, compatV2,
+                            pe32, largePe32, dummySpv, pe32, pe32, pe32, dummySpv, dummySpv,
+                        });
+                    Check((bool)hasWin32Method.Invoke(null, new object[] { largeBundledZip64 }), "HasBundledWin32Compat accepts >8 MiB PE32 addon32");
+
+                    var bundledSha = (string)shaMethod.Invoke(null, new object[] { bundledZip64 });
+                    Check((bool)stageDlssnrMethod.Invoke(v2Mgr, new object[] { bundledZip64, null, "0.9.2m1", bundledSha, "2026-12-22", "" }),
+                        "StageDlssnrZips activates bundled 64+32 zip with zip32=null");
+                    var bundledPtr = resolveDlssnrMethod.Invoke(v2Mgr, null);
+                    var bundledDir = Path.Combine(tmpUpdRoot, "updates", "dlssnr", (string)Member(bundledPtr, "Dir"));
+                    Check(File.Exists(Path.Combine(bundledDir, "OptiScaler", "plugins", "dlssnr-amd.asi")) &&
+                          File.Exists(Path.Combine(bundledDir, "reshade", "ReShade32.dll")) &&
+                          File.Exists(Path.Combine(bundledDir, "reshade", "dlssnr_amd.addon32")) &&
+                          File.Exists(Path.Combine(bundledDir, "dxvk", "x86", "d3d9.dll")) &&
+                          File.Exists(Path.Combine(bundledDir, "vulkan", "x86", "vulkan-1.dll")),
+                        "StageDlssnrZips bundled zip preserves all 64-bit and 32-bit files");
+                }
             }
             finally
             {
@@ -1221,6 +1327,78 @@ static class LauncherSmoke
                 Check((string)Member(unlistedSnap, "LauncherLatestVersion") == "2.4.0" && !(bool)Member(unlistedSnap, "LauncherCanSelfUpdate"),
                     "Full release missing from the manifest falls back to the download page");
                 if (promoMgr is IDisposable) ((IDisposable)promoMgr).Dispose();
+
+                // Verify dual-repo (dlss-5-amd-project + RedOtter) and dual-archive transition allowlist
+                var isAllowedUrl2 = updType.GetMethod("IsAllowedManifestTargetUrl", BindingFlags.Static | BindingFlags.NonPublic, null, new[] { typeof(string), typeof(string) }, null);
+                var extractTagMethod = updType.GetMethod("ExtractLauncherTagFromLocation", BindingFlags.Static | BindingFlags.NonPublic);
+                var isLatestRedirMethod = updType.GetMethod("IsAllowedLauncherLatestRedirect", BindingFlags.Static | BindingFlags.NonPublic);
+                Check(isAllowedUrl2 != null && extractTagMethod != null && isLatestRedirMethod != null,
+                    "Dual-repo allowlist & redirect helpers exist on LauncherUpdateManager");
+                Check((bool)isAllowedUrl2.Invoke(null, new object[] { "launcherArchive", "https://github.com/TheAutomatic/dlss-5-amd-project/releases/download/v2.3.5/OptiScalerNR-Launcher-Update-Windows.zip" }) &&
+                      (bool)isAllowedUrl2.Invoke(null, new object[] { "launcherArchive", "https://github.com/TheAutomatic/RedOtter/releases/download/v2.4.0/OptiScalerNR-Launcher-Update-Windows.zip" }) &&
+                      (bool)isAllowedUrl2.Invoke(null, new object[] { "launcherArchive", "https://github.com/TheAutomatic/RedOtter/releases/download/v2.4.0/RedOtter-Launcher-Update-Windows.zip" }) &&
+                      !(bool)isAllowedUrl2.Invoke(null, new object[] { "launcherArchive", "https://github.com/TheAutomatic/OtherRepo/releases/download/v2.4.0/RedOtter-Launcher-Update-Windows.zip" }) &&
+                      !(bool)isAllowedUrl2.Invoke(null, new object[] { "launcherArchive", "https://github.com/evil/RedOtter/releases/download/v2.4.0/RedOtter-Launcher-Update-Windows.zip" }) &&
+                      !(bool)isAllowedUrl2.Invoke(null, new object[] { "launcherArchive", "https://github.com/TheAutomatic/RedOtter/releases/download/v2.4.0/Other.zip" }),
+                    "launcherArchive allowlist accepts both dlss-5-amd-project/RedOtter repos and legacy/new update archive names while rejecting spoofs");
+                Check((bool)isAllowedUrl2.Invoke(null, new object[] { "launcherOverrides", "https://raw.githubusercontent.com/TheAutomatic/RedOtter/v2.0/assets/compatibility/launcher-overrides.json" }) &&
+                      (bool)isAllowedUrl2.Invoke(null, new object[] { "presetsOverlay", "https://raw.githubusercontent.com/TheAutomatic/RedOtter/v2.0/assets/updates/presets-overlay.json" }) &&
+                      (bool)isAllowedUrl2.Invoke(null, new object[] { "launcher", "https://github.com/TheAutomatic/RedOtter/releases/tag/v2.4.0" }) &&
+                      !(bool)isAllowedUrl2.Invoke(null, new object[] { "launcherOverrides", "https://raw.githubusercontent.com/evil/RedOtter/v2.0/assets/compatibility/launcher-overrides.json" }),
+                    "launcher/launcherOverrides/presetsOverlay allowlist accepts RedOtter repo URLs and rejects third-party forks");
+                Check((string)extractTagMethod.Invoke(null, new object[] { "https://github.com/TheAutomatic/dlss-5-amd-project/releases/tag/v2.3.5" }) == "v2.3.5" &&
+                      (string)extractTagMethod.Invoke(null, new object[] { "https://github.com/TheAutomatic/RedOtter/releases/tag/v2.4.0" }) == "v2.4.0" &&
+                      extractTagMethod.Invoke(null, new object[] { "https://github.com/evil/RedOtter/releases/tag/v2.4.0" }) == null &&
+                      (bool)isLatestRedirMethod.Invoke(null, new object[] { "https://github.com/TheAutomatic/RedOtter/releases/latest" }) &&
+                      !(bool)isLatestRedirMethod.Invoke(null, new object[] { "https://github.com/evil/RedOtter/releases/latest" }),
+                    "HEAD /releases/latest parser supports both dlss-5-amd-project and RedOtter repo paths");
+
+                // Verify bundled signed OptiPatcher.asi uses SIGNATURES.json inputSha256 only when on-disk hash matches signedSha256
+                var effOpMethod = updType.GetMethod("ResolveEffectiveOptiPatcherSha256", BindingFlags.Static | BindingFlags.NonPublic);
+                Check(effOpMethod != null, "ResolveEffectiveOptiPatcherSha256 exists on LauncherUpdateManager");
+                var sigPkgDir = Path.Combine(tmpBvRoot, "op-sig-pkg");
+                var sigPluginsDir = Path.Combine(sigPkgDir, "OptiScaler", "plugins");
+                Directory.CreateDirectory(sigPluginsDir);
+                var sigAsiPath = Path.Combine(sigPluginsDir, "OptiPatcher.asi");
+                var signedOpBytes = System.Text.Encoding.ASCII.GetBytes("fake-signed-optipatcher-payload-v1");
+                File.WriteAllBytes(sigAsiPath, signedOpBytes);
+                var signedOpSha = (string)shaMethod.Invoke(null, new object[] { signedOpBytes });
+                var inputOpSha = new string('d', 64);
+                var newerOpSha = new string('e', 64);
+                File.WriteAllText(Path.Combine(sigPkgDir, "SIGNATURES.json"),
+                    "{\"schema\":1,\"binaries\":[{\"file\":\"OptiScaler/plugins/OptiPatcher.asi\"," +
+                    "\"inputSha256\":\"" + inputOpSha.ToUpperInvariant() + "\"," +
+                    "\"signedSha256\":\"" + signedOpSha.ToUpperInvariant() + "\"}]}");
+                Check((string)effOpMethod.Invoke(null, new object[] { sigPkgDir, sigAsiPath, false }) == inputOpSha,
+                    "ResolveEffectiveOptiPatcherSha256 returns SIGNATURES.json inputSha256 for matching bundled file");
+                Check((string)effOpMethod.Invoke(null, new object[] { sigPkgDir, sigAsiPath, true }) == signedOpSha,
+                    "ResolveEffectiveOptiPatcherSha256 ignores SIGNATURES.json for cached overrides");
+                var opSigCfg = Path.Combine(tmpBvRoot, "op-sig-cfg");
+                Directory.CreateDirectory(Path.Combine(opSigCfg, "updates"));
+                File.WriteAllText(Path.Combine(opSigCfg, "updates", "updates-state.json"),
+                    "{\"directMetadata\":true,\"checkedAt\":1796350000,\"lastStatus\":\"ok\",\"manifest\":{\"schema\":1," +
+                    "\"optipatcher\":{\"version\":\"v0.42-rolling\",\"updated\":\"2026-12-14\"," +
+                    "\"url\":\"https://github.com/optiscaler/OptiPatcher/releases/download/rolling/OptiPatcher.asi\"," +
+                    "\"sha256\":\"" + inputOpSha + "\",\"source\":\"github-rolling\"}}}");
+                var opSigMgr = Activator.CreateInstance(updType, new object[] { opSigCfg, "2.3.5" });
+                var opSnapMatch = getSnapMethod.Invoke(opSigMgr, new object[] { false, sigPkgDir, null });
+                Check(!(bool)Member(opSnapMatch, "OptiPatcherUpdateAvailable") &&
+                      (string)Member(opSnapMatch, "OptiPatcherLocalSha") == inputOpSha.Substring(0, 12),
+                    "GetSnapshot reports signed bundled OptiPatcher.asi up to date when SIGNATURES.json inputSha256 matches manifest");
+                var opStateObj = stateField.GetValue(opSigMgr);
+                var opMfObj = opStateObj.GetType().GetField("Manifest").GetValue(opStateObj);
+                var opItemObj = opMfObj.GetType().GetField("OptiPatcher").GetValue(opMfObj);
+                opItemObj.GetType().GetField("Sha256").SetValue(opItemObj, newerOpSha);
+                var opSnapNew = getSnapMethod.Invoke(opSigMgr, new object[] { false, sigPkgDir, null });
+                Check((bool)Member(opSnapNew, "OptiPatcherUpdateAvailable"),
+                    "GetSnapshot reports OptiPatcher update available when manifest SHA-256 differs from SIGNATURES.json inputSha256");
+                if (opSigMgr is IDisposable) ((IDisposable)opSigMgr).Dispose();
+                var tamperedOpBytes = System.Text.Encoding.ASCII.GetBytes("tampered-optipatcher-payload-v2");
+                File.WriteAllBytes(sigAsiPath, tamperedOpBytes);
+                var tamperedOpSha = (string)shaMethod.Invoke(null, new object[] { tamperedOpBytes });
+                Check(tamperedOpSha != signedOpSha &&
+                      (string)effOpMethod.Invoke(null, new object[] { sigPkgDir, sigAsiPath, false }) == tamperedOpSha,
+                    "ResolveEffectiveOptiPatcherSha256 rejects stale SIGNATURES.json when on-disk hash mismatches signedSha256");
 
                 // Verify source cache retention across restart & ETag clear on source switch back to Default
                 File.WriteAllText(Path.Combine(bvUpdates, "updates-state.json"),
@@ -1885,6 +2063,189 @@ static class LauncherSmoke
         ((Button)Find("SettingsCloseButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
     }
 
+    static void CheckOpenRrFullSpoofOverrides(Assembly asm, string settingsRoot)
+    {
+        var recType = asm.GetType("OptScalerNR.Launcher.ProxyRecommendations", true);
+        var gameType = asm.GetType("OptScalerNR.Launcher.GameInfo", true);
+        var tempDir = Path.Combine(Path.GetFullPath(settingsRoot), "openrr-spoof-smoke-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try {
+            var rec = Activator.CreateInstance(recType, new object[] { tempDir });
+            var shouldFull = recType.GetMethod("ShouldDefaultOpenRrFullSpoof", new[] { gameType });
+            var applyOv = recType.GetMethod("ApplyOverridesPayload", new[] { typeof(byte[]) });
+            var revProp = recType.GetProperty("EmbeddedOverrideRevision");
+            var baseRev = (long)revProp.GetValue(null, null);
+
+            Func<string, object> makeGame = delegate(string exe) {
+                var g = Activator.CreateInstance(gameType);
+                gameType.GetField("Id").SetValue(g, "smoke:" + exe);
+                gameType.GetField("Exe").SetValue(g, @"C:\Games\Test\" + exe);
+                return g;
+            };
+
+            Check((bool)shouldFull.Invoke(rec, new object[] { makeGame("CrimsonDesert.exe") }),
+                "CrimsonDesert.exe defaults to OpenRR full spoofing");
+            Check((bool)shouldFull.Invoke(rec, new object[] { makeGame("crimsondesert.exe") }),
+                "crimsondesert.exe matches case-insensitively");
+            Check(!(bool)shouldFull.Invoke(rec, new object[] { makeGame("Cyberpunk2077.exe") }),
+                "Cyberpunk2077.exe stays on OpenRR auto spoofing");
+
+            var customJson = "{\"schema\":1,\"revision\":" + (baseRev + 1) +
+                ",\"reviewed\":\"2026-12-23\",\"proxies\":[\"dxgi.dll\",\"winmm.dll\",\"d3d12.dll\",\"winhttp.dll\",\"wininet.dll\",\"dbghelp.dll\",\"version.dll\"],\"openRrFullSpoofExes\":[\"CustomSpoofGame.exe\"],\"profiles\":[]}";
+            var res = (string)applyOv.Invoke(rec, new object[] { System.Text.Encoding.UTF8.GetBytes(customJson) });
+            Check(res.StartsWith("updated:", StringComparison.Ordinal), "ApplyOverridesPayload accepts custom openRrFullSpoofExes: " + res);
+            Check((bool)shouldFull.Invoke(rec, new object[] { makeGame("CustomSpoofGame.exe") }),
+                "hot-updated openRrFullSpoofExes enables CustomSpoofGame.exe");
+            Check(!(bool)shouldFull.Invoke(rec, new object[] { makeGame("CrimsonDesert.exe") }),
+                "hot-updated openRrFullSpoofExes replaces embedded list");
+
+            var emptyJson = "{\"schema\":1,\"revision\":" + (baseRev + 2) +
+                ",\"reviewed\":\"2026-12-23\",\"proxies\":[\"dxgi.dll\",\"winmm.dll\",\"d3d12.dll\",\"winhttp.dll\",\"wininet.dll\",\"dbghelp.dll\",\"version.dll\"],\"openRrFullSpoofExes\":[],\"profiles\":[]}";
+            applyOv.Invoke(rec, new object[] { System.Text.Encoding.UTF8.GetBytes(emptyJson) });
+            Check(!(bool)shouldFull.Invoke(rec, new object[] { makeGame("CustomSpoofGame.exe") }),
+                "explicit empty openRrFullSpoofExes disables defaults");
+
+            foreach (var badExe in new[] { "../bad.exe", "not_an_exe" }) {
+                var badJson = "{\"schema\":1,\"revision\":" + (baseRev + 3) +
+                    ",\"reviewed\":\"2026-12-23\",\"proxies\":[\"dxgi.dll\",\"winmm.dll\",\"d3d12.dll\",\"winhttp.dll\",\"wininet.dll\",\"dbghelp.dll\",\"version.dll\"],\"openRrFullSpoofExes\":[\"" + badExe + "\"],\"profiles\":[]}";
+                bool threwInvalid = false;
+                try {
+                    applyOv.Invoke(rec, new object[] { System.Text.Encoding.UTF8.GetBytes(badJson) });
+                } catch (TargetInvocationException tie) {
+                    threwInvalid = tie.InnerException is InvalidDataException;
+                }
+                Check(threwInvalid, "invalid openRrFullSpoofExes entry throws InvalidDataException: " + badExe);
+            }
+        } finally {
+            try { Directory.Delete(tempDir, true); } catch { }
+        }
+    }
+
+    static void CheckOpenRrFullSpoofController(Assembly asm)
+    {
+        var gameType = asm.GetType("OptScalerNR.Launcher.GameInfo", true);
+        var getSpoof = _controller.GetType().GetMethod("GetOpenRrSpoof", BindingFlags.Instance | BindingFlags.NonPublic);
+        var map = (Dictionary<string, string>)Member(_controller, "_openRrSpoofByGame");
+        var gCd = Activator.CreateInstance(gameType);
+        gameType.GetField("Id").SetValue(gCd, "smoke-crimsondesert");
+        gameType.GetField("Exe").SetValue(gCd, @"C:\Games\CrimsonDesert\CrimsonDesert.exe");
+        var gOther = Activator.CreateInstance(gameType);
+        gameType.GetField("Id").SetValue(gOther, "smoke-cyberpunk");
+        gameType.GetField("Exe").SetValue(gOther, @"C:\Games\Cyberpunk\Cyberpunk2077.exe");
+        try {
+            map.Remove("smoke-crimsondesert");
+            map.Remove("smoke-cyberpunk");
+            Check((string)getSpoof.Invoke(_controller, new object[] { gCd }) == "full",
+                "GetOpenRrSpoof defaults to full for CrimsonDesert.exe");
+            Check((string)getSpoof.Invoke(_controller, new object[] { gOther }) == "auto",
+                "GetOpenRrSpoof defaults to auto for Cyberpunk2077.exe");
+            map["smoke-crimsondesert"] = "auto";
+            Check((string)getSpoof.Invoke(_controller, new object[] { gCd }) == "auto",
+                "GetOpenRrSpoof honors explicit user auto override for CrimsonDesert.exe");
+        } finally {
+            map.Remove("smoke-crimsondesert");
+            map.Remove("smoke-cyberpunk");
+        }
+    }
+
+    static void CheckCommunityPresets(Assembly asm)
+    {
+        const BindingFlags staticMethods = BindingFlags.Static | BindingFlags.NonPublic;
+        var json = asm.GetType("OptScalerNR.Launcher.JsonUtil", true).GetMethod("Read");
+        var updateManager = asm.GetType("OptScalerNR.Launcher.LauncherUpdateManager", true);
+        Check((string)updateManager.GetField("ManifestUrl").GetRawConstantValue() ==
+            "https://raw.githubusercontent.com/TheAutomatic/dlss-5-amd-project/v2.0/assets/updates/manifest.json",
+            "community presets use the official manifest by default");
+        var manifestType = asm.GetType("OptScalerNR.Launcher.UpdateManifestDocument", true);
+        var readManifest = json.MakeGenericMethod(manifestType);
+        var button = (Button)Find("CommunityPresetsButton");
+        Check(button.Visibility == Visibility.Collapsed, "community entry hidden without a manifest block");
+        var manifest = readManifest.Invoke(null, new object[] {
+            "{\"schema\":1,\"communityPresets\":{\"schema\":1,\"enabled\":true,\"minLauncherVersion\":\"2.3.3\",\"indexUrls\":[\"https://mirror.example/index.json\",\"https://example.org/index.json\"],\"relayEndpoint\":\"\"}}"
+        });
+        var config = Member(manifest, "CommunityPresets");
+        var configType = config.GetType();
+        var enabled = configType.GetMethod("IsEnabledFor", BindingFlags.Instance | BindingFlags.NonPublic);
+        Check((bool)enabled.Invoke(config, new object[] { "2.3.3" }) && !(bool)enabled.Invoke(config, new object[] { "2.3.3-alpha1" }),
+            "community manifest respects minimum launcher version");
+        Check(((string[])Member(config, "IndexUrls"))[0] == "https://mirror.example/index.json",
+            "community manifest preserves index fallback order");
+        configType.GetProperty("MinLauncherVersion").SetValue(config, "", null);
+        Call("UpdateCommunityPresetsButton", config);
+        Check(button.Visibility == Visibility.Visible, "community browsing available with an empty relay");
+        configType.GetProperty("Enabled").SetValue(config, false, null);
+        Call("UpdateCommunityPresetsButton", config);
+        Check(button.Visibility == Visibility.Collapsed, "community kill switch hides the entry");
+
+        var url = configType.GetMethod("HttpsUrl", staticMethods);
+        Check(url.Invoke(null, new object[] { "https://example.org/relay", true }) != null &&
+            url.Invoke(null, new object[] { "https://example.org:9999", true }) == null &&
+            url.Invoke(null, new object[] { "http://example.org", true }) == null &&
+            url.Invoke(null, new object[] { "https://user@example.org", true }) == null,
+            "community submission only accepts HTTPS 443 relay URLs without user info");
+
+        var presetType = asm.GetType("OptScalerNR.Launcher.CommunityPreset", true);
+        var presets = json.MakeGenericMethod(presetType.MakeArrayType()).Invoke(null, new object[] {
+            "[{\"id\":\"1\",\"game\":\"Game\",\"gameNameEn\":\"English\\u202e Name\",\"gameNameZh\":\"中文名\",\"code\":\"placeholder\",\"createdAt\":\"2026-12-15T00:00:00Z\",\"useCount\":3}," +
+            "{\"id\":\"2\",\"kind\":\"dlssnr-mz5\",\"exe\":\"Game.exe\",\"game\":\"Alias\",\"code\":\"placeholder\",\"createdAt\":\"2026-12-16T00:00:00Z\"}," +
+            "{\"id\":\"3\",\"kind\":\"camerafilters\",\"game\":\"Game\"}," +
+            "{\"id\":\"4\",\"kind\":\"dlssnr-cf-mz6\",\"exe\":\"Game.exe\",\"game\":\"Alias\",\"code\":\"placeholder\",\"createdAt\":\"2026-12-17T00:00:00Z\"}," +
+            "{\"id\":\"5\",\"kind\":\"camerafilters-mz6\",\"exe\":\"Game.exe\",\"game\":\"Alias\",\"code\":\"placeholder\",\"createdAt\":\"2026-12-18T00:00:00Z\"}," +
+            "{\"id\":\"6\",\"kind\":\"dlssnr-mz6\",\"exe\":\"Game.exe\",\"game\":\"Alias\",\"code\":\"placeholder\",\"createdAt\":\"2026-12-19T00:00:00Z\"}]"
+        });
+        var client = asm.GetType("OptScalerNR.Launcher.CommunityPresetClient", true);
+        var select = client.GetMethod("SelectPresets", staticMethods);
+        var newest = (Array)select.Invoke(null, new[] { presets, "Game" });
+        Check(newest.Length == 5 && (string)Member(newest.GetValue(0), "Id") == "6" &&
+            (string)Member(newest.GetValue(1), "Id") == "5" &&
+            (string)Member(newest.GetValue(2), "Id") == "4" &&
+            (string)Member(newest.GetValue(3), "Id") == "2" &&
+            (string)Member(newest.GetValue(4), "Id") == "1",
+            "community matches exe or game, accepts MZ5/MZ6 kinds, ignores unknown kinds and legacy counts, and lists newest first");
+        var displayName = presetType.GetMethod("DisplayName", BindingFlags.Instance | BindingFlags.NonPublic);
+        var named = newest.GetValue(4);
+        Check((string)displayName.Invoke(named, new object[] { false }) == "English Name" &&
+            (string)displayName.Invoke(named, new object[] { true }) == "中文名", "community display names use index locale and strip control characters");
+        var displayText = client.GetMethod("DisplayText", staticMethods);
+        Check((string)displayText.Invoke(null, new object[] { "GPU\r\nName", 7 }) == "GPU Nam", "community display text is single-line and bounded");
+
+        var catalogType = asm.GetType("OptScalerNR.Launcher.CommunityTagCatalog", true);
+        var defaults = catalogType.GetField("Default", staticMethods).GetValue(null);
+        var groups = (Array)Member(defaults, "Groups");
+        var label = catalogType.GetMethod("Label", BindingFlags.Instance | BindingFlags.NonPublic);
+        int tagCount = 0;
+        foreach (var group in groups) tagCount += ((Array)Member(group, "Tags")).Length;
+        Check(tagCount == 18 && (string)label.Invoke(defaults, new object[] { "other", false }) == "Other", "community offline catalog supplies 18 tags including other");
+        var dynamicCatalog = json.MakeGenericMethod(catalogType).Invoke(null, new object[] {
+            "{\"schema\":1,\"maxTagsPerPreset\":8,\"groups\":[{\"labelEn\":\"Custom group\",\"tags\":[{\"id\":\"new-tag\",\"labelEn\":\"New tag\"}]}]}"
+        });
+        catalogType.GetMethod("Normalize", staticMethods).Invoke(null, new[] { dynamicCatalog });
+        Check((int)Member(dynamicCatalog, "MaxTags") == 3 &&
+            (string)label.Invoke(dynamicCatalog, new object[] { "new-tag", false }) == "New tag", "community loads dynamic tags and enforces the three-tag limit");
+
+        var proxyType = asm.GetType("OptScalerNR.Launcher.UpdateProxyConfig", true);
+        var usesTunnel = client.GetMethod("UsesTunnelProxy", staticMethods);
+        Func<string, bool> isTunnel = mode => {
+            var p = Activator.CreateInstance(proxyType);
+            proxyType.GetField("Mode").SetValue(p, mode);
+            return (bool)usesTunnel.Invoke(null, new object[] { p });
+        };
+        Check(isTunnel("socks5") && isTunnel("socks4") && isTunnel("https") &&
+            !isTunnel("direct") && !isTunnel("http") && !isTunnel("system") &&
+            !(bool)usesTunnel.Invoke(null, new object[] { null }),
+            "community preset client routes https/socks4/socks5 through tunnel transport");
+
+        var isReqFail = client.GetMethod("IsRequestFailure", staticMethods);
+        Func<Exception, bool> reqFail = ex => (bool)isReqFail.Invoke(null, new object[] { ex });
+        Check(reqFail(new System.Net.Sockets.SocketException(10060)) &&
+            reqFail(new IOException("io")) &&
+            reqFail(new System.Net.WebException("web")) &&
+            reqFail(new TimeoutException("timeout")) &&
+            reqFail(new InvalidDataException("data")) &&
+            !reqFail(new InvalidOperationException("op")),
+            "community preset request failure classification includes socket errors");
+    }
+
     static void CheckGameBitness(string settingsDirectory)
     {
         Invoke("SetTheme", "light");
@@ -2044,15 +2405,14 @@ static class LauncherSmoke
         Check(!(bool)Call("SaveAsiProfile", "Missing"), "missing dlssnr INI blocks profile save");
         Check(((TextBlock)Find("IniProfileStatus")).Text.Contains("dlssnr-amd.ini"), "missing ASI profile reports noasi");
         var mochiPresetBtn = (Button)Find("MochiShareCodeButton");
-        var styleOutBtn = (Button)Find("StyleOutButton");
         var styleInBtn = (Button)Find("StyleInButton");
-        Check(mochiPresetBtn.IsVisible && mochiPresetBtn.IsEnabled && PanelLabelText(mochiPresetBtn.Content) == "预设库",
-            "MochiShareCodeButton displays 预设库 and stays enabled without dlssnr-amd.ini (zh)");
-        Check(styleOutBtn.IsVisible && styleInBtn.IsVisible && !styleOutBtn.IsEnabled && !styleInBtn.IsEnabled,
-            "StyleOutButton and StyleInButton are disabled without dlssnr-amd.ini");
+        Check(mochiPresetBtn.IsVisible && mochiPresetBtn.IsEnabled && PanelLabelText(mochiPresetBtn.Content) == "推荐预设",
+            "MochiShareCodeButton displays 推荐预设 and stays enabled without dlssnr-amd.ini (zh)");
+        Check(styleInBtn.IsVisible && !styleInBtn.IsEnabled,
+            "StyleInButton is disabled without dlssnr-amd.ini");
         Invoke("SetLanguage", "en");
-        Check(PanelLabelText(mochiPresetBtn.Content) == "Presets" && mochiPresetBtn.IsEnabled,
-            "MochiShareCodeButton displays Presets and stays enabled without dlssnr-amd.ini (en)");
+        Check(PanelLabelText(mochiPresetBtn.Content) == "Curated" && mochiPresetBtn.IsEnabled,
+            "MochiShareCodeButton displays Curated and stays enabled without dlssnr-amd.ini (en)");
         Invoke("SetLanguage", "zh");
         File.WriteAllText(opti, "[OptiScaler]\r\nName=legacy\r\n[Plugins]\r\nLoadAsiPlugins=true\r\n");
         Check((bool)Call("SaveIniProfile", "Existing OptiScaler profile"), "existing OptiScaler profile store remains usable");
@@ -2083,7 +2443,7 @@ static class LauncherSmoke
         Check((string)Member(asiStore, "RootDirectory") != (string)Member(optiStore, "RootDirectory"), "profile stores have independent folders");
         var builtInType = _controller.GetType().Assembly.GetType("OptScalerNR.Launcher.BuiltInAsiPresets", true);
         var builtInPresets = (Array)builtInType.GetField("All").GetValue(null);
-        Check(builtInPresets.Length == 36, "fifteen original presets, eighteen universal variants, a cutscene preset and two Silver Palace presets registered");
+        Check(builtInPresets.Length == 43, "fifteen original presets, eighteen universal variants, three previous game presets and seven new game presets registered");
         var shareType = _controller.GetType().Assembly.GetType("OptScalerNR.Launcher.MochizukiShareCode", true);
         var decodeMethod = shareType.GetMethod("Decode", new[] { typeof(string) });
         var applyMethod = shareType.GetMethod("Apply", new[] { typeof(byte[]), typeof(string) });
@@ -2128,8 +2488,8 @@ static class LauncherSmoke
         Check((string)detectCat.Invoke(null, new object[] { "", "", "", "白银之城" }) == "silver-palace", "DetectCategory matches Silver Palace by localized title");
         Check((string)detectCat.Invoke(null, new object[] { "", @"D:\SilverPalace\Game.exe", "", "" }) == "silver-palace", "DetectCategory matches Silver Palace by path");
         var presetLibBtn = (Button)Find("PresetLibraryButton");
-        Check(presetLibBtn.IsVisible && presetLibBtn.IsEnabled && ((string)presetLibBtn.Content).Contains("19"), "PresetLibraryButton visible with 19 preset cards");
-        Check(styleOutBtn.IsEnabled && styleInBtn.IsEnabled, "StyleOutButton and StyleInButton become enabled once dlssnr-amd.ini exists");
+        Check(presetLibBtn.IsVisible && presetLibBtn.IsEnabled && ((string)presetLibBtn.Content).Contains("26"), "PresetLibraryButton visible with 26 preset cards");
+        Check(styleInBtn.IsEnabled, "StyleInButton becomes enabled once dlssnr-amd.ini exists");
         Check(((ComboBox)Find("IniProfileCombo")).Items.Count == 2 && ((ComboBox)Find("AsiProfileCombo")).Items.Count == 2, "both profile dropdowns stay pure (current + user profiles)");
         var changed = "[NR]\r\nEnabled=false\r\n";
         File.WriteAllText(asi, changed);

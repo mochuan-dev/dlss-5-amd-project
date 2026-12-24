@@ -18,7 +18,7 @@
 >
 > **📌 分支与版本说明**：早期历史开发记录保留在 **`main`** 分支；自 **`v2.0`** 起，本项目重构为更轻量的图形化启动器，方便日常使用与后续开发。旧版 `1.x` 文档见 **[Legacy README](docs/legacy-readme/README.md)**。
 > 
-> **🔀 非官方分支 / Unofficial Fork**：本仓库是 **[TheAutomatic/dlss-5-amd-project](https://github.com/TheAutomatic/dlss-5-amd-project)** 的非官方非商业合并修改版（分支 `rdna3-linux`），**不是原创项目**，也不代表原作者。**本人只是个搬运工**：全程由 **DeepSeek Flash 1214** 完成，本人只是出于玩游戏的需要发起并测试。本分支相对上游新增了 **Linux x86_64 的 OpenSR 集成**（基于 TheAutomatic/OpenSR `sync/upstream-v0.1.2`（`v0.1.2plus1` 标签）官方 Vulkan/vkd3d-proton executor，并在 `opensr-linux/` 中叠加本分支的注册表真实 AMD 身份识别、K/L/M 模型提供者与 GetProc 日志去重修复；随包附带 `opensr-amd.asi` + `opensr-amd/`，只提供 `OpenSR K / L / M` 三个 DLSS 模型）、**默认超分设为 AMD FSR 4.1.2**、**DLSSNR-AMD 同步至 v0.1.1sp7** 与 **XeFG 2X–6X 多倍帧生成解锁**（`XeFGUnlock.asi`，GPL-3.0）；移除了早期测试版的 HelixSR 自定义提供者功能。全部上游、插件链接/署名/许可说明见 **[FORK_NOTICE.md](FORK_NOTICE.md)** 与下方第 6 节；`LICENSE`、`NOTICE` 与所有 `Required Notice:` 行保持原样，仅限个人非商业使用，禁止售卖/付费分发/付费安装及抹除署名。
+> **🔀 非官方分支 / Unofficial Fork**：本仓库是 **[TheAutomatic/dlss-5-amd-project](https://github.com/TheAutomatic/dlss-5-amd-project)** 的非官方非商业合并修改版（分支 `rdna3-linux`），**不是原创项目**，也不代表原作者。**本人只是个搬运工**：全程由 **DeepSeek Flash 1214** 完成，本人只是出于玩游戏的需要发起并测试。本分支相对上游新增了 **Linux x86_64 的 OpenSR 集成**（基于 TheAutomatic/OpenSR `sync/upstream-v0.1.2`（`v0.1.2plus2` 标签）官方 Vulkan/vkd3d-proton executor，本分支在 `opensr-linux/` 中保留 K/L/M 模型提供者修改（注册表真实 AMD 身份回退/GCC 16 ABI/GetProc 去重已并入上游）；随包附带 `opensr-amd.asi` + `opensr-amd/`，只提供 `OpenSR K / L / M` 三个 DLSS 模型）、**默认超分设为 AMD FSR 4.1.2**、**DLSSNR-AMD 同步至 v0.1.1sp9** 与 **XeFG 2X–6X 多倍帧生成解锁**（`XeFGUnlock.asi`，GPL-3.0）；移除了早期测试版的 HelixSR 自定义提供者功能。全部上游、插件链接/署名/许可说明见 **[FORK_NOTICE.md](FORK_NOTICE.md)** 与下方第 6 节；`LICENSE`、`NOTICE` 与所有 `Required Notice:` 行保持原样，仅限个人非商业使用，禁止售卖/付费分发/付费安装及抹除署名。
 
 **特别感谢**：各位用户的测试与反馈，以及 Bilibili 数十位热心网友共同参与设计水獭图标！
 
@@ -51,7 +51,7 @@
 | **[RedRT](https://github.com/TheAutomatic/RedRT)**<br>（Vulkan 光追层诊断与支持，Windows） | **[TheAutomatic / RedRT](https://github.com/TheAutomatic/RedRT)** | 面向 AMD RDNA4 的 Vulkan 光追加速层（Wave32 稀疏光追解锁）；启动器内置 RedRT 状态检测、运行诊断配置与一键热更同步，可与 OtterRR / RTX Remix 协同工作 |
 | **[rtx-remix-minecraft-amd-patch](https://github.com/TheAutomatic/rtx-remix-minecraft-amd-patch)**<br>（RTX Remix for Minecraft 兼容补丁） | **[NVIDIAGameWorks / rtx-remix-minecraft](https://github.com/NVIDIAGameWorks/rtx-remix-minecraft)**（上游 Apache-2.0）<br>**[TheAutomatic / rtx-remix-minecraft-amd-patch](https://github.com/TheAutomatic/rtx-remix-minecraft-amd-patch)** | 自动扫描 PrismLauncher / `.minecraft\remix-sdk` 实例；原名部署 `OptiScaler.dll`、自动备份并应用解锁 AMD 硬件 **Wave32 稀疏光追（~2.5× 路径光追提速）** 的 `remixbridge.dll`（卸载可无损还原），并自动启用 `VulkanExtensionSpoofing = true` |
 | **`CameraFilters.asi`**<br>（CameraFilters · 相机滤镜与后期） | **[D-PhoebeFOX / CameraFilters](https://github.com/D-PhoebeFOX/CameraFilters)**<br>**[TheAutomatic / CameraFilters](https://github.com/TheAutomatic/CameraFilters)** | 游戏内相机色彩、胶片滤镜与实时后期调色 ASI 插件；安装后按 `Insert` 打开 OptiScaler 菜单 → `PLUGINS` → `Camera Filters` 实时调节 |
-| **`opensr-amd.asi`**<br>（OpenSR · DLSS 超分插件） | **[TheAutomatic / OpenSR](https://github.com/TheAutomatic/OpenSR)**（上游 0.1.2plus1 官方 Vulkan/vkd3d-proton executor；本分支 `opensr-linux/` 保留插件/身份识别增强） | 在 AMD 显卡上通过 OptiScaler 运行 DLSS Super Resolution，Linux 菜单只提供 `OpenSR K / L / M` 三个模型（`Dx12Upscaler=OpenSR K/L/M`），OptiScaler 默认超分为 AMD FSR 4.1.2（`Dx12Upscaler=ffx`、`[FSR] UpscalerIndex=0`）；运行时自动加载游戏或 `opensr-amd/` 内的 `nvngx_dlss.dll`（K/L/M 需 `310.5.3+`） |
+| **`opensr-amd.asi`**<br>（OpenSR · DLSS 超分插件） | **[TheAutomatic / OpenSR](https://github.com/TheAutomatic/OpenSR)**（上游 0.1.2plus2 官方 Vulkan/vkd3d-proton executor；本分支 `opensr-linux/` 提供 K/L/M 模型提供者增强） | 在 AMD 显卡上通过 OptiScaler 运行 DLSS Super Resolution，Linux 菜单只提供 `OpenSR K / L / M` 三个模型（`Dx12Upscaler=OpenSR K/L/M`），OptiScaler 默认超分为 AMD FSR 4.1.2（`Dx12Upscaler=ffx`、`[FSR] UpscalerIndex=0`）；运行时自动加载游戏或 `opensr-amd/` 内的 `nvngx_dlss.dll`（K/L/M 需 `310.5.3+`） |
 | **`AmdSpoofing.asi`**<br>（AmdSpoofing · GPU 伪装插件，Linux 重写版） | 原版 Windows 插件作者 **[Overclockers](https://github.com/Overclockers)**（[Overclockers/OptiScaler-Releases — amd_spoofing_enhance_0.0.2](https://github.com/Overclockers/OptiScaler-Releases/releases/tag/amd_spoofing_enhance_0.0.2)，原版二进制不随包分发）；本分支独立 MIT Linux/Proton 重写版（普适化，源码见 [`tools/linux/amdspoof/`](tools/linux/amdspoof/README.md)） | 把任意 AMD 显卡（`VEN_1002` + 任意 `DEV_xxxx`）与 AMD/Radeon/ATI 名称伪装为 NVIDIA 身份（默认 `NVIDIA GeForce RTX 5090` / `10DE:2684` / `nvwgf2umx.dll`，可用 `OptiScaler.ini [Spoofing]` 的 `SpoofedVendorId`/`SpoofedDeviceId`/`SpoofedGPUName` 覆盖）；8 个 SetupAPI/D3DKMT/User32 hook，让只认 N 卡的游戏暴露 DLSS 选项 |
 | **[ReShade](https://github.com/crosire/reshade) / [DXVK](https://github.com/doitsujin/dxvk) / [Vulkan Loader](https://github.com/KhronosGroup/Vulkan-Loader)**<br>（兼容模式运行库） | 随 `DLSSNR-AMD` 聚合分发（保留各自开源协议，见 `Licenses/`） | 为没有原生 DLSS / FSR / XeSS 的 D3D9 / D3D10 / D3D11 / D3D12 / Vulkan（含 32 位与 64 位）老游戏提供 ReShade Feeder 运动矢量喂入与兼容层支持 |
 
@@ -61,7 +61,7 @@
 
 ### Windows 图形化启动器安装（推荐）
 
-1. **下载解压**：从 [Release 页](https://github.com/TheAutomatic/dlss-5-amd-project/releases) 下载 `OptiScaler-NR-Windows-<版本>.zip` 并完整解压。
+1. **下载解压**：从 [Release 页](https://github.com/TheAutomatic/dlss-5-amd-project/releases) 下载 `RedOtter-Windows-<版本>.zip` 并完整解压。
 2. **启动安装器**：双击运行解压目录下的 **`RedOtter.exe`**，自动打开 **`RedOtter` 图形化启动器**。
 3. **选择游戏与部署模式**：
    - 在左侧游戏库中选择目标游戏（也可点击右上角 **`+`** 手动添加游戏渲染 `.exe` 或 RTX Remix MC 实例；注意虚幻引擎游戏通常位于 `<Game>\Binaries\Win64\*-Shipping.exe`）；
@@ -77,6 +77,12 @@
    - **[☐] 安装 OptiPatcher（可选）**：按 Wiki 与内置支持表自动预选，用于解锁 270+ 款游戏的原生 DLSS 选项。
 5. **一键安装**：点击右上角的 **“安装 RedOtter”**（或 **“更新 RedOtter”**）按钮即可完成部署。
 
+#### Windows 调色工坊
+
+官方更新清单启用社区功能后，在 **mochizuki** 卡片内、**预设库** 下方打开 **调色工坊** 即可浏览社区玩家分享的画风参数（与内置预设库相互独立）。选中已有 `dlssnr-amd` 配置的游戏后，点击 **分享当前参数**，确认预览中的游戏名、RedOtter 和组件版本、CPU／GPU 型号及内存容量，并选择最多三个标签。启动器从当前配置生成 MZ5 分享码，经 HTTPS 投稿后，预设会在下次成功归档时进入公开列表。
+
+预设按最新发布排列，可以按当前游戏筛选。应用前可查看参数差异，写入时启动器会备份原配置。投稿服务暂停时，仍可浏览和应用公开预设。
+
 ---
 
 ### Linux / SteamOS (Proton) 图形启动器（实验性）
@@ -85,11 +91,11 @@
 
 | 包 | 适用 | 安装路线 |
 | --- | --- | --- |
-| `OptiScaler-NR-Linux-x86_64-<版本>.tar.gz` | 64 位游戏 | OptiScaler（含 DLSSNR-AMD + OtterRR + CameraFilters + OptiPatcher）+ 三条 ReShade Feeder 路线 + 实验性 RTX Remix MC |
-| `OptiScaler-NR-Linux-i686-<版本>.tar.gz` | 32 位游戏 | 仅 ReShade Feeder 路线（OptiScaler 与 OtterRR 只有 64 位） |
+| `RedOtter-Linux-x86_64-<版本>.tar.gz` | 64 位游戏 | OptiScaler（含 DLSSNR-AMD + OtterRR + CameraFilters + OptiPatcher）+ 三条 ReShade Feeder 路线 + 实验性 RTX Remix MC |
+| `RedOtter-Linux-i686-<版本>.tar.gz` | 32 位游戏 | 仅 ReShade Feeder 路线（OptiScaler 与 OtterRR 只有 64 位） |
 
 ```bash
-tar -xzf OptiScaler-NR-Linux-x86_64-<版本>.tar.gz && cd OptiScaler-NR-Linux-x86_64-<版本>
+tar -xzf RedOtter-Linux-x86_64-<版本>.tar.gz && cd RedOtter-Linux-x86_64-<版本>
 ./OptiScalerNR-Launcher.sh                 # 图形启动器（需要 python3 ≥ 3.8；自动扫描 Steam / Heroic / Lutris）
 ./OptiScalerNR-Launcher.sh --install-desktop   # 添加到应用菜单
 bash uninstall.sh "/path/to/game/folder"   # 卸载（--all 卸载启动器记录的全部游戏）
@@ -159,6 +165,8 @@ WINEDLLOVERRIDES="dxgi=n,b" %command%
 
 基于本项目的**非商业二次修改、重打包与衍生作品必须遵守 [NOTICE](NOTICE)**：二改作者可以署上自己的名字，但必须完整保留原始作者（`TheAutomatic`）署名、所有上游开源项目作者的版权声明、官方仓库链接以及全部 `Required Notice:` 行，**严禁抹除署名或仅修改二进制信息/版本号冒充原创**。
 
+本项目**不欢迎且不授权** Anthropic, PBC 及其关联方、员工、爬虫（含 ClaudeBot）与模型/服务使用、抓取或训练，详见 [NOTICE](NOTICE)。
+
 ### 署名与许可协议 (Attributions & Licenses)
 发布包内已随包附带全部上游与第三方组件的完整许可文本（见包内 `Licenses/` 目录与根目录 [NOTICE](NOTICE)）：
 
@@ -170,7 +178,7 @@ WINEDLLOVERRIDES="dxgi=n,b" %command%
 - **[TheAutomatic / OtterRR（原 OpenRR-ASI）](https://github.com/TheAutomatic/OtterRR)** (`OtterRR.asi`) — **PolyForm Noncommercial License 1.0.0**（本分支插件修改与发行构建），衍生自 **[Storm (Matheus) / OpenRR](https://github.com/OpenNeuralRendering/OpenRR)**（**MIT License**，© 2026 OpenNR）：AMD RDNA4 / RDNA3 开源 DLSS 光线重建（Ray Reconstruction）运行时与独立 ASI 插件；
 - **[TheAutomatic / RedRT](https://github.com/TheAutomatic/RedRT)** — AMD RDNA4 Vulkan 光追加速层（启动器提供诊断与本地/热更层同步支持）；
 - **[D-PhoebeFOX / CameraFilters](https://github.com/D-PhoebeFOX/CameraFilters)** / **[TheAutomatic / CameraFilters](https://github.com/TheAutomatic/CameraFilters)** (`CameraFilters.asi`) — 随包附带原许可文本（见 `Licenses/CameraFilters_LICENSE.txt`）：游戏内相机与后期滤镜 ASI 插件；
-- **[TheAutomatic / OpenSR](https://github.com/TheAutomatic/OpenSR)** (`opensr-amd.asi` + `opensr-amd/`，Linux x86_64 包内含基于 v0.1.2plus1 修改构建的版本，源码见本仓库 `opensr-linux/`，采用上游 0.1.2plus1 官方 Vulkan/vkd3d-proton executor 并保留本分支 K/L/M 与注册表身份检测修改；仅提供 OpenSR K/L/M 三个模型) — 随包附带许可与第三方声明（见 `Licenses/OpenSR_LICENSE.txt`、`Licenses/OpenSR_THIRD_PARTY.md` 等）：AMD 平台 OpenSR DLSS 超级分辨率 ASI 插件；运行时需用户自备 `nvngx_dlss.dll`（310.5.3+ 供 Preset K/L/M）；
+- **[TheAutomatic / OpenSR](https://github.com/TheAutomatic/OpenSR)** (`opensr-amd.asi` + `opensr-amd/`，Linux x86_64 包内含基于 v0.1.2plus2 修改构建的版本，源码见本仓库 `opensr-linux/`，采用上游 0.1.2plus2 官方 Vulkan/vkd3d-proton executor 并保留本分支 K/L/M 与注册表身份检测修改；仅提供 OpenSR K/L/M 三个模型) — 随包附带许可与第三方声明（见 `Licenses/OpenSR_LICENSE.txt`、`Licenses/OpenSR_THIRD_PARTY.md` 等）：AMD 平台 OpenSR DLSS 超级分辨率 ASI 插件；运行时需用户自备 `nvngx_dlss.dll`（310.5.3+ 供 Preset K/L/M）；
 - **[RenoDX / clshortfuse](https://github.com/clshortfuse/renodx)** — **MIT License**：RenoDX 风格色调映射与色彩处理算法（`Licenses/RenoDX_MIT.txt`）；
 - **[AmdSpoofing.asi](tools/linux/amdspoof/README.md)** — **MIT License**（Copyright (c) 2026 DLSS5-AMD Linux Toolkit contributors）：本分支独立 Linux/Proton 重写版（普适化新插件），原版 Windows `AmdSpoofing.asi` 由 **Overclockers** 制作并发布于 [Overclockers/OptiScaler-Releases `amd_spoofing_enhance_0.0.2`](https://github.com/Overclockers/OptiScaler-Releases/releases/tag/amd_spoofing_enhance_0.0.2)（原版二进制不随包分发）；新版把任意 AMD 显卡伪装为 NVIDIA（可在 `OptiScaler.ini [Spoofing]` 配置目标），源码见 `tools/linux/amdspoof/`，随包说明见 `optiscaler/asi/AmdSpoofing_SOURCE.txt`；
 - **[OptiPatcher](https://github.com/optiscaler/OptiPatcher)** — **GPL-3.0 License**：原生 DLSS 选项解锁 ASI 插件（作为独立聚合未经修改分发，对应源码说明见 `Licenses/OptiPatcher_SOURCE.txt`）。

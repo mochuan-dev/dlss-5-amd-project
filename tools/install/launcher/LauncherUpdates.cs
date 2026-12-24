@@ -32,6 +32,7 @@ namespace OptScalerNR.Launcher
         [DataMember(Name = "optipatcher", EmitDefaultValue = false)] public UpdateManifestBinaryItem OptiPatcher;
         [DataMember(Name = "launcherOverrides", EmitDefaultValue = false)] public UpdateManifestDataItem LauncherOverrides;
         [DataMember(Name = "presetsOverlay", EmitDefaultValue = false)] public UpdateManifestDataItem PresetsOverlay;
+        [DataMember(Name = "communityPresets", EmitDefaultValue = false)] internal CommunityPresetManifest CommunityPresets;
     }
 
     [DataContract]
@@ -199,6 +200,20 @@ namespace OptScalerNR.Launcher
     }
 
     [DataContract]
+    sealed class PackageSignaturesDocument
+    {
+        [DataMember(Name = "binaries")] public PackageSignatureEntry[] Binaries = null;
+    }
+
+    [DataContract]
+    sealed class PackageSignatureEntry
+    {
+        [DataMember(Name = "file")] public string File = null;
+        [DataMember(Name = "inputSha256")] public string InputSha256 = null;
+        [DataMember(Name = "signedSha256")] public string SignedSha256 = null;
+    }
+
+    [DataContract]
     public sealed class ActiveComponentPointer
     {
         [DataMember(Name = "dir", EmitDefaultValue = false)] public string Dir;
@@ -219,6 +234,7 @@ namespace OptScalerNR.Launcher
 
     public sealed class UpdateStatusSnapshot
     {
+        internal CommunityPresetManifest CommunityPresets;
         public string CurrentVersion;
         public long CheckedAt;
         public string State; // idle, ok, offline, error
@@ -311,10 +327,18 @@ namespace OptScalerNR.Launcher
     {
         public const string RepoOwner = "TheAutomatic";
         public const string RepoName = "dlss-5-amd-project";
+        public const string FutureRepoName = "RedOtter";
         public const string ManifestBranch = "v2.0";
         public const string ManifestUrl = "https://raw.githubusercontent.com/" + RepoOwner + "/" + RepoName + "/" + ManifestBranch + "/assets/updates/manifest.json";
+        public const string AltManifestUrl = "https://raw.githubusercontent.com/" + RepoOwner + "/" + FutureRepoName + "/" + ManifestBranch + "/assets/updates/manifest.json";
         public const string ReleasesLatestUrl = "https://github.com/" + RepoOwner + "/" + RepoName + "/releases/latest";
         public const string ReleasesPageUrl = "https://github.com/" + RepoOwner + "/" + RepoName + "/releases";
+        static readonly string[] AllowedLauncherRepoNames = new[] { RepoName, FutureRepoName };
+        static readonly string[] AllowedLauncherArchiveSuffixes = new[]
+        {
+            "/OptiScalerNR-Launcher-Update-Windows.zip",
+            "/RedOtter-Launcher-Update-Windows.zip"
+        };
         public const string DlssnrGitLabPresetUrl = "https://gitlab.com/mochizuki0323/DLSSNR-AMD";
         public const string CameraFiltersUpstreamUrl = "https://github.com/D-PhoebeFOX/CameraFilters";
         public const string CameraFiltersForkUrl = "https://github.com/TheAutomatic/CameraFilters";
@@ -1359,6 +1383,40 @@ namespace OptScalerNR.Launcher
             return true;
         }
 
+        static bool HasAllowedLauncherRepoPrefix(string url, string hostPrefix, string suffix)
+        {
+            foreach (var repo in AllowedLauncherRepoNames)
+            {
+                if (url.StartsWith(hostPrefix + RepoOwner + "/" + repo + suffix, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        static bool IsAllowedLauncherTagUrl(string url, string tag)
+        {
+            if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(tag)) return false;
+            var t = tag.Trim();
+            if (!SafeTagRegex.IsMatch(t)) return false;
+            if (!t.StartsWith("v", StringComparison.OrdinalIgnoreCase)) t = "v" + t;
+            foreach (var repo in AllowedLauncherRepoNames)
+            {
+                if (string.Equals(url, "https://github.com/" + RepoOwner + "/" + repo + "/releases/tag/" + t, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        static bool HasAllowedLauncherArchiveSuffix(string url)
+        {
+            foreach (var suffix in AllowedLauncherArchiveSuffixes)
+            {
+                if (url.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
         static bool IsAllowedManifestTargetUrl(string kind, string url)
         {
             return IsAllowedManifestTargetUrl(kind, url, null);
@@ -1379,53 +1437,57 @@ namespace OptScalerNR.Launcher
                     return false;
                 return TrustedForgeHosts.Contains(targetUri.Host) || string.Equals(targetUri.Host, mfUri.Host, StringComparison.OrdinalIgnoreCase);
             }
+            if (kind == "launcher")
+            {
+                return HasAllowedLauncherRepoPrefix(url, "https://github.com/", "/releases/");
+            }
             if (kind == "optipatcher")
             {
                 return url.StartsWith("https://github.com/optiscaler/OptiPatcher/releases/", StringComparison.OrdinalIgnoreCase)
-                    || url.StartsWith("https://github.com/" + RepoOwner + "/" + RepoName + "/releases/", StringComparison.OrdinalIgnoreCase);
+                    || HasAllowedLauncherRepoPrefix(url, "https://github.com/", "/releases/");
             }
             if (kind == "openrr")
             {
                 return url.StartsWith("https://github.com/" + RepoOwner + "/OtterRR/releases/download/", StringComparison.OrdinalIgnoreCase)
                     || url.StartsWith("https://github.com/" + RepoOwner + "/OpenRR-ASI/releases/download/", StringComparison.OrdinalIgnoreCase)
-                    || url.StartsWith("https://github.com/" + RepoOwner + "/" + RepoName + "/releases/download/", StringComparison.OrdinalIgnoreCase);
+                    || HasAllowedLauncherRepoPrefix(url, "https://github.com/", "/releases/download/");
             }
             if (kind == "opensr")
             {
                 return url.StartsWith("https://github.com/" + RepoOwner + "/OpenSR/releases/download/", StringComparison.OrdinalIgnoreCase)
-                    || url.StartsWith("https://github.com/" + RepoOwner + "/" + RepoName + "/releases/download/", StringComparison.OrdinalIgnoreCase);
+                    || HasAllowedLauncherRepoPrefix(url, "https://github.com/", "/releases/download/");
             }
             if (kind == "cameraFilters")
             {
                 return url.StartsWith("https://github.com/" + RepoOwner + "/CameraFilters/releases/download/", StringComparison.OrdinalIgnoreCase)
                     || url.StartsWith("https://github.com/D-PhoebeFOX/CameraFilters/releases/download/", StringComparison.OrdinalIgnoreCase)
-                    || url.StartsWith("https://github.com/" + RepoOwner + "/" + RepoName + "/releases/download/", StringComparison.OrdinalIgnoreCase);
+                    || HasAllowedLauncherRepoPrefix(url, "https://github.com/", "/releases/download/");
             }
             if (kind == "dlssnr")
             {
                 return url.StartsWith("https://github.com/" + RepoOwner + "/DLSSNR-AMD/releases/download/", StringComparison.OrdinalIgnoreCase)
-                    || url.StartsWith("https://github.com/" + RepoOwner + "/" + RepoName + "/releases/download/", StringComparison.OrdinalIgnoreCase);
+                    || HasAllowedLauncherRepoPrefix(url, "https://github.com/", "/releases/download/");
             }
             if (kind == "rtxRemixMc")
             {
                 return url.StartsWith("https://github.com/" + RepoOwner + "/rtx-remix-minecraft-amd-patch/releases/download/", StringComparison.OrdinalIgnoreCase)
-                    || url.StartsWith("https://github.com/" + RepoOwner + "/" + RepoName + "/releases/download/", StringComparison.OrdinalIgnoreCase);
+                    || HasAllowedLauncherRepoPrefix(url, "https://github.com/", "/releases/download/");
             }
             if (kind == "redrt")
             {
                 return url.StartsWith("https://github.com/" + RepoOwner + "/rdna4-rt-layer/releases/download/", StringComparison.OrdinalIgnoreCase)
                     || url.StartsWith("https://github.com/" + RepoOwner + "/RedRT/releases/download/", StringComparison.OrdinalIgnoreCase)
-                    || url.StartsWith("https://github.com/" + RepoOwner + "/" + RepoName + "/releases/download/", StringComparison.OrdinalIgnoreCase);
+                    || HasAllowedLauncherRepoPrefix(url, "https://github.com/", "/releases/download/");
             }
             if (kind == "launcherArchive")
             {
-                return url.StartsWith("https://github.com/" + RepoOwner + "/" + RepoName + "/releases/download/", StringComparison.OrdinalIgnoreCase)
-                    && url.EndsWith("/OptiScalerNR-Launcher-Update-Windows.zip", StringComparison.OrdinalIgnoreCase);
+                return HasAllowedLauncherRepoPrefix(url, "https://github.com/", "/releases/download/")
+                    && HasAllowedLauncherArchiveSuffix(url);
             }
             if (kind == "launcherOverrides" || kind == "presetsOverlay")
             {
-                return url.StartsWith("https://raw.githubusercontent.com/" + RepoOwner + "/" + RepoName + "/", StringComparison.OrdinalIgnoreCase)
-                    || url.StartsWith("https://github.com/" + RepoOwner + "/" + RepoName + "/releases/", StringComparison.OrdinalIgnoreCase);
+                return HasAllowedLauncherRepoPrefix(url, "https://raw.githubusercontent.com/", "/")
+                    || HasAllowedLauncherRepoPrefix(url, "https://github.com/", "/releases/");
             }
             return false;
         }
@@ -2046,6 +2108,48 @@ namespace OptScalerNR.Launcher
             return null;
         }
 
+        // Bundled OptiPatcher.asi may be Authenticode self-signed during packaging, which changes its on-disk
+        // SHA-256 relative to the upstream unsigned rolling file. Consult SIGNATURES.json only when the file
+        // is the bundled copy (never a cached override) and its on-disk digest matches signedSha256.
+        static string ResolveEffectiveOptiPatcherSha256(string packageRoot, string activeOpPath, bool isCachedOverride)
+        {
+            var diskSha = Sha256File(activeOpPath);
+            if (isCachedOverride || string.IsNullOrEmpty(diskSha) || string.IsNullOrEmpty(packageRoot))
+                return diskSha;
+            try
+            {
+                var sigPath = Path.Combine(packageRoot, "SIGNATURES.json");
+                if (!File.Exists(sigPath) || IsReparsePoint(sigPath)) return diskSha;
+                var fi = new FileInfo(sigPath);
+                if (fi.Length <= 0 || fi.Length > MaxJsonBytes) return diskSha;
+                var rootFull = Path.GetFullPath(packageRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                var opFull = Path.GetFullPath(activeOpPath);
+                if (!opFull.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase)) return diskSha;
+                var relPath = opFull.Substring(rootFull.Length).Replace('\\', '/');
+                var doc = JsonUtil.Read<PackageSignaturesDocument>(File.ReadAllText(sigPath, Encoding.UTF8));
+                if (doc != null && doc.Binaries != null)
+                {
+                    for (var i = 0; i < doc.Binaries.Length; i++)
+                    {
+                        var entry = doc.Binaries[i];
+                        if (entry == null || string.IsNullOrWhiteSpace(entry.File)) continue;
+                        var entryRel = entry.File.Trim().Replace('\\', '/').TrimStart('/');
+                        if (!string.Equals(entryRel, relPath, StringComparison.OrdinalIgnoreCase)) continue;
+                        var signedSha = (entry.SignedSha256 ?? "").Trim().ToLowerInvariant();
+                        var inputSha = (entry.InputSha256 ?? "").Trim().ToLowerInvariant();
+                        if (Sha256Regex.IsMatch(signedSha) &&
+                            Sha256Regex.IsMatch(inputSha) &&
+                            string.Equals(signedSha, diskSha, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return inputSha;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return diskSha;
+        }
+
         public string ResolveActiveOptiPatcherPath(string packageRoot)
         {
             if (!File.Exists(_optiPatcherPath) || IsReparsePoint(_optiPatcherPath)) return null;
@@ -2412,7 +2516,7 @@ namespace OptScalerNR.Launcher
             }
         }
 
-        HttpFetchResult ExecuteTunnelHttpOnce(Uri targetUri, string method, int maxBytes, int socketTimeoutMs, string ifNoneMatch, UpdateProxyConfig proxy, DownloadWatchdog watchdog, Action<long, long> onProgress, CancellationToken cancellation)
+        HttpFetchResult ExecuteTunnelHttpOnce(Uri targetUri, string method, int maxBytes, int socketTimeoutMs, string ifNoneMatch, UpdateProxyConfig proxy, DownloadWatchdog watchdog, Action<long, long> onProgress, CancellationToken cancellation, byte[] requestBody = null, string contentType = null, string accept = null, string userAgent = null, bool readErrorBody = false, int errorMaxBytes = 4096)
         {
             var targetHost = targetUri.Host;
             var targetPort = targetUri.Port > 0 ? targetUri.Port : 443;
@@ -2502,16 +2606,27 @@ namespace OptScalerNR.Launcher
                     }
 
                     var sb = new StringBuilder();
+                    var ua = !string.IsNullOrEmpty(userAgent) ? userAgent.Replace("\r", "").Replace("\n", "") : "OptiScalerNR-Launcher-Windows";
                     sb.Append(method).Append(' ').Append(pathQ).Append(" HTTP/1.1\r\n");
                     sb.Append("Host: ").Append(FormatHostHeader(targetHost, targetPort)).Append("\r\n");
-                    sb.Append("User-Agent: OptiScalerNR-Launcher-Windows\r\n");
+                    sb.Append("User-Agent: ").Append(ua).Append("\r\n");
+                    if (!string.IsNullOrEmpty(accept))
+                        sb.Append("Accept: ").Append(accept.Replace("\r", "").Replace("\n", "")).Append("\r\n");
                     sb.Append("Accept-Encoding: identity\r\n");
                     sb.Append("Connection: close\r\n");
                     if (!string.IsNullOrEmpty(ifNoneMatch))
                         sb.Append("If-None-Match: ").Append(ifNoneMatch.Replace("\r", "").Replace("\n", "")).Append("\r\n");
+                    if (requestBody != null)
+                    {
+                        var ct = !string.IsNullOrEmpty(contentType) ? contentType.Replace("\r", "").Replace("\n", "") : "application/json; charset=utf-8";
+                        sb.Append("Content-Type: ").Append(ct).Append("\r\n");
+                        sb.Append("Content-Length: ").Append(requestBody.Length.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
+                    }
                     sb.Append("\r\n");
                     var reqBytes = Encoding.ASCII.GetBytes(sb.ToString());
                     innerSsl.Write(reqBytes, 0, reqBytes.Length);
+                    if (requestBody != null && requestBody.Length > 0)
+                        innerSsl.Write(requestBody, 0, requestBody.Length);
                     innerSsl.Flush();
 
                     if (!watchdog.HasDeadline) tcp.ReceiveTimeout = 0;
@@ -2524,8 +2639,24 @@ namespace OptScalerNR.Launcher
                     string etag;
                     headers.TryGetValue("ETag", out etag);
                     byte[] body = null;
-                    if (!string.Equals(method, "HEAD", StringComparison.OrdinalIgnoreCase) && status == 200)
-                        body = ReadHttpBody(innerSsl, headers, leftover, maxBytes, watchdog, onProgress);
+                    if (!string.Equals(method, "HEAD", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (readErrorBody)
+                        {
+                            if (status >= 200 && status < 300)
+                                body = ReadHttpBody(innerSsl, headers, leftover, maxBytes, watchdog, onProgress);
+                            else
+                            {
+                                try { body = ReadHttpBody(innerSsl, headers, leftover, errorMaxBytes, watchdog, null); }
+                                catch (IOException) { }
+                                catch (InvalidDataException) { }
+                            }
+                        }
+                        else if (status == 200)
+                        {
+                            body = ReadHttpBody(innerSsl, headers, leftover, maxBytes, watchdog, onProgress);
+                        }
+                    }
                     watchdog.Record(0);
                     return new HttpFetchResult { StatusCode = status, Body = body, ETag = etag ?? "", Location = loc ?? "" };
                 }
@@ -2547,6 +2678,20 @@ namespace OptScalerNR.Launcher
                 try { tcp.Close(); } catch { }
                 lock (_gate) _activeTunnels.Remove(tcp);
             }
+        }
+
+        internal HttpFetchResult SendHttpsJsonOverTunnel(Uri targetUri, byte[] requestBody, int maxBytes, int errorMaxBytes, int timeoutMs, UpdateProxyConfig proxy, string userAgent, CancellationToken cancellation)
+        {
+            if (_disposed) throw new ObjectDisposedException("LauncherUpdateManager");
+            if (targetUri == null || !string.Equals(targetUri.Scheme, "https", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Refusing non-HTTPS URL.");
+            var cleanProxy = proxy != null ? SanitizeProxy(proxy.Mode, proxy.Host, proxy.Port) : new UpdateProxyConfig { Mode = "system", Host = "", Port = 0 };
+            var totalBudgetMs = Math.Max(1000, timeoutMs);
+            var socketTimeoutMs = Math.Min(totalBudgetMs, 30000);
+            var watchdog = new DownloadWatchdog(totalBudgetMs, cancellation);
+            var method = requestBody == null ? "GET" : "POST";
+            return ExecuteTunnelHttpOnce(targetUri, method, maxBytes, socketTimeoutMs, "", cleanProxy, watchdog, null, cancellation,
+                requestBody, requestBody == null ? null : "application/json; charset=utf-8", "application/json", userAgent, true, errorMaxBytes);
         }
 
         internal HttpFetchResult FetchWikiText(string url, int maxBytes, int timeoutMs, string ifNoneMatch, UpdateProxyConfig proxy)
@@ -2707,17 +2852,53 @@ namespace OptScalerNR.Launcher
             throw new InvalidOperationException("Too many redirects.");
         }
 
+        static string ExtractLauncherTagFromLocation(string location)
+        {
+            if (string.IsNullOrEmpty(location)) return null;
+            foreach (var repo in AllowedLauncherRepoNames)
+            {
+                var marker = "/" + RepoOwner + "/" + repo + "/releases/tag/";
+                var idx = location.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+                if (idx < 0) continue;
+                var tail = location.Substring(idx + marker.Length);
+                var q = tail.IndexOfAny(new[] { '?', '#', '/' });
+                if (q >= 0) tail = tail.Substring(0, q);
+                return SafeTagRegex.IsMatch(tail) ? tail : null;
+            }
+            return null;
+        }
+
+        static bool IsAllowedLauncherLatestRedirect(string resolvedUrl)
+        {
+            if (string.IsNullOrEmpty(resolvedUrl)) return false;
+            foreach (var repo in AllowedLauncherRepoNames)
+            {
+                if (string.Equals(resolvedUrl, "https://github.com/" + RepoOwner + "/" + repo + "/releases/latest", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
         string FetchReleasesLatestTag(string cleanMirror, int timeoutMs, UpdateProxyConfig proxy)
         {
-            var res = FetchHttps(ReleasesLatestUrl, "HEAD", 0, timeoutMs, cleanMirror, "", proxy);
-            if (string.IsNullOrEmpty(res.Location)) return null;
-            var marker = "/" + RepoOwner + "/" + RepoName + "/releases/tag/";
-            var idx = res.Location.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
-            if (idx < 0) return null;
-            var tail = res.Location.Substring(idx + marker.Length);
-            var q = tail.IndexOfAny(new[] { '?', '#', '/' });
-            if (q >= 0) tail = tail.Substring(0, q);
-            return SafeTagRegex.IsMatch(tail) ? tail : null;
+            var curUrl = ReleasesLatestUrl;
+            for (var hop = 0; hop < 3; hop++)
+            {
+                var res = FetchHttps(curUrl, "HEAD", 0, timeoutMs, cleanMirror, "", proxy);
+                if (string.IsNullOrEmpty(res.Location)) return null;
+                var tag = ExtractLauncherTagFromLocation(res.Location);
+                if (!string.IsNullOrEmpty(tag)) return tag;
+                Uri nextUri;
+                if (!Uri.TryCreate(new Uri(curUrl), res.Location, out nextUri)) return null;
+                var nextUrl = nextUri.AbsoluteUri;
+                if (IsAllowedLauncherLatestRedirect(nextUrl) && !string.Equals(nextUrl, curUrl, StringComparison.OrdinalIgnoreCase))
+                {
+                    curUrl = nextUrl;
+                    continue;
+                }
+                return null;
+            }
+            return null;
         }
 
         UpdateManifestDocument ValidateManifest(UpdateManifestDocument doc)
@@ -2733,7 +2914,8 @@ namespace OptScalerNR.Launcher
             {
                 Schema = 1,
                 Generated = doc.Generated ?? "",
-                Launcher = new UpdateManifestLauncher()
+                Launcher = new UpdateManifestLauncher(),
+                CommunityPresets = doc.CommunityPresets
             };
             if (doc.Launcher != null)
             {
@@ -2888,8 +3070,14 @@ namespace OptScalerNR.Launcher
             var tag = string.IsNullOrWhiteSpace(r.Tag) ? ("v" + ver) : r.Tag.Trim();
             var isCustom = !string.IsNullOrWhiteSpace(manifestSourceUrl);
             var url = CanonicalReleaseUrl(tag);
-            if (isCustom && !string.IsNullOrWhiteSpace(r.Url) && IsAllowedManifestTargetUrl("launcher", r.Url, manifestSourceUrl))
-                url = r.Url.Trim();
+            if (!string.IsNullOrWhiteSpace(r.Url))
+            {
+                var trimmedUrl = r.Url.Trim();
+                if (isCustom && IsAllowedManifestTargetUrl("launcher", trimmedUrl, manifestSourceUrl))
+                    url = trimmedUrl;
+                else if (!isCustom && IsAllowedLauncherTagUrl(trimmedUrl, tag))
+                    url = trimmedUrl;
+            }
             var outRel = new UpdateManifestRelease
             {
                 Version = ver,
@@ -2965,7 +3153,8 @@ namespace OptScalerNR.Launcher
                     CheckedAt = _state != null ? _state.CheckedAt : 0,
                     State = _state != null && !string.IsNullOrEmpty(_state.LastStatus) ? _state.LastStatus : "idle",
                     Error = _state != null ? (_state.LastError ?? "") : "",
-                    ConfiguredManifestUrl = _customManifestUrl ?? ""
+                    ConfiguredManifestUrl = _customManifestUrl ?? "",
+                    CommunityPresets = manifest == null ? null : manifest.CommunityPresets
                 };
 
                 var best = ResolveBestLauncherRelease(manifest, _state != null ? _state.FallbackStableTag : null, includePrerelease);
@@ -3101,7 +3290,7 @@ namespace OptScalerNR.Launcher
                 // OptiPatcher
                 var cachedOp = ResolveActiveOptiPatcherPath(packageRoot);
                 var activeOp = cachedOp ?? ResolveBundledOptiPatcherPath(packageRoot);
-                var activeOpSha = Sha256File(activeOp);
+                var activeOpSha = ResolveEffectiveOptiPatcherSha256(packageRoot, activeOp, !string.IsNullOrEmpty(cachedOp));
                 var remoteOp = manifest != null ? manifest.OptiPatcher : null;
                 snap.OptiPatcherHasOverride = !string.IsNullOrEmpty(cachedOp);
                 snap.OptiPatcherLocalSha = activeOpSha.Length >= 12 ? activeOpSha.Substring(0, 12) : activeOpSha;
@@ -3391,6 +3580,56 @@ namespace OptScalerNR.Launcher
             catch { }
         }
 
+        static bool IsManifestNotFoundError(Exception ex)
+        {
+            if (ex == null || string.IsNullOrEmpty(ex.Message)) return false;
+            return string.Equals(ex.Message, "HTTP 404", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(ex.Message, "HTTP 410", StringComparison.OrdinalIgnoreCase);
+        }
+
+        HttpFetchResult FetchManifestResponse(string customManifest, string etag, UpdateProxyConfig proxy, CancellationToken cancellationToken)
+        {
+            var isCustom = !string.IsNullOrEmpty(customManifest);
+            if (isCustom)
+            {
+                return FetchHttps(customManifest, "GET", MaxJsonBytes, 12000,
+                    "", etag, proxy, true, true, null, cancellationToken);
+            }
+            try
+            {
+                return FetchHttps(ManifestUrl, "GET", MaxJsonBytes, 12000,
+                    "", etag, proxy, false, true, null, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                if (!IsManifestNotFoundError(ex) || string.Equals(ManifestUrl, AltManifestUrl, StringComparison.OrdinalIgnoreCase))
+                    throw;
+                return FetchHttps(AltManifestUrl, "GET", MaxJsonBytes, 12000,
+                    "", "", proxy, false, true, null, cancellationToken);
+            }
+        }
+
+        internal Task<CommunityPresetManifest> ReadCommunityPresetManifestAsync(UpdateProxyConfig proxy, CancellationToken cancellationToken)
+        {
+            return Task.Run(delegate
+            {
+                if (IsNetworkDisabled()) throw new IOException("Network is disabled.");
+                string customManifest;
+                lock (_gate) customManifest = _customManifestUrl ?? "";
+                var response = FetchManifestResponse(customManifest, "", proxy, cancellationToken);
+                if (response.Body == null) throw new InvalidDataException("The update manifest returned no data.");
+                UpdateManifestDocument doc;
+                try { doc = JsonUtil.Read<UpdateManifestDocument>(Encoding.UTF8.GetString(response.Body)); }
+                catch (SerializationException ex) { throw new InvalidDataException("The update manifest returned invalid JSON.", ex); }
+                if (doc == null || doc.Schema != 1) throw new InvalidDataException("Unsupported manifest schema.");
+                lock (_gate)
+                {
+                    if (!string.Equals(_customManifestUrl ?? "", customManifest, StringComparison.OrdinalIgnoreCase)) return null;
+                    return doc.CommunityPresets;
+                }
+            }, cancellationToken);
+        }
+
         public Task<UpdateStatusSnapshot> CheckAsync(bool force, bool includePrerelease, string mirror, string packageRoot, ProxyRecommendations recommendations, UpdateProxyConfig proxy)
         {
             return Task.Run(delegate
@@ -3430,10 +3669,9 @@ namespace OptScalerNR.Launcher
                     string newEtag = etagValidForVersion ? (_state.ManifestEtag ?? "") : "";
                     string err = "";
                     var isCustomManifest = !string.IsNullOrEmpty(customManifest);
-                    var fetchManifestUrl = isCustomManifest ? customManifest : ManifestUrl;
                     try
                     {
-                        var res = FetchHttps(fetchManifestUrl, "GET", MaxJsonBytes, 12000, "", newEtag, cleanProxy, isCustomManifest, true);
+                        var res = FetchManifestResponse(customManifest, newEtag, cleanProxy, CancellationToken.None);
                         if (res.StatusCode == 304 && _state.Manifest != null)
                         {
                             manifest = _state.Manifest;
@@ -3661,7 +3899,7 @@ namespace OptScalerNR.Launcher
                         throw new InvalidOperationException("Invalid OptiPatcher manifest entry.");
                     var cachedOp = ResolveActiveOptiPatcherPath(packageRoot);
                     var activeOp = cachedOp ?? ResolveBundledOptiPatcherPath(packageRoot);
-                    var activeOpSha = Sha256File(activeOp);
+                    var activeOpSha = ResolveEffectiveOptiPatcherSha256(packageRoot, activeOp, !string.IsNullOrEmpty(cachedOp));
                     if (!string.IsNullOrEmpty(activeOpSha) && string.Equals(activeOpSha, spec.Sha256, StringComparison.OrdinalIgnoreCase))
                         return false;
                     var cachedOpMetaUpdated = "";
@@ -3828,22 +4066,26 @@ namespace OptScalerNR.Launcher
                     var customOrigin = isDirect || isCustomManifest;
                     byte[] zip32 = null;
                     var hasWin32 = !string.IsNullOrEmpty(spec.Win32Url) && (isDirect || !string.IsNullOrEmpty(spec.Win32Sha256));
-                    if (hasWin32)
-                    {
-                        if (onStage != null) onStage("1/2 32 位兼容包", "1/2 32-bit compat");
-                        zip32 = DownloadDlssnrAsset(spec.Win32Url, spec.Win32Sha256, urlRef, cleanMirror, cleanProxy, isDirect, customOrigin, onProgress, cancellation);
-                    }
                     return ApplyDlssnrWithFallback(isDirect && !string.IsNullOrEmpty(spec.Win64FallbackUrl), beforeCommit, commit =>
                     {
-                        if (hasWin32 && onStage != null) onStage("2/2 64 位主包", "2/2 64-bit main");
+                        if (hasWin32 && onStage != null) onStage("64 位主包", "64-bit main");
                         var zip64 = DownloadDlssnrAsset(spec.Win64Url, spec.Win64Sha256, urlRef, cleanMirror, cleanProxy, isDirect, customOrigin, onProgress, cancellation);
+                        if (hasWin32 && zip32 == null && !HasBundledWin32Compat(zip64))
+                        {
+                            if (onStage != null) onStage("32 位兼容包", "32-bit compat");
+                            zip32 = DownloadDlssnrAsset(spec.Win32Url, spec.Win32Sha256, urlRef, cleanMirror, cleanProxy, isDirect, customOrigin, onProgress, cancellation);
+                        }
                         return StageDlssnrZips(zip64, zip32, spec.Version, spec.Win64Sha256 != null && spec.Win64Sha256.Length > 0 ? spec.Win64Sha256 : Sha256Hex(zip64), spec.Updated ?? "", packageRoot, spec.Source ?? "", commit);
                     }, () =>
                     {
                         if (onStage != null)
-                            onStage(hasWin32 ? "2/2 64 位完整包（兜底）" : "64 位完整包（兜底）",
-                                    hasWin32 ? "2/2 64-bit full (fallback)" : "64-bit full (fallback)");
+                            onStage("64 位完整包（兜底）", "64-bit full (fallback)");
                         var full = DownloadDlssnrAsset(spec.Win64FallbackUrl, spec.Win64FallbackSha256, urlRef, "", cleanProxy, true, true, onProgress, cancellation);
+                        if (hasWin32 && zip32 == null && !HasBundledWin32Compat(full))
+                        {
+                            if (onStage != null) onStage("32 位兼容包", "32-bit compat");
+                            zip32 = DownloadDlssnrAsset(spec.Win32Url, spec.Win32Sha256, urlRef, cleanMirror, cleanProxy, isDirect, customOrigin, onProgress, cancellation);
+                        }
                         return StageDlssnrZips(full, zip32, spec.Version, string.IsNullOrEmpty(spec.Win64FallbackSha256) ? Sha256Hex(full) : spec.Win64FallbackSha256, spec.Updated ?? "", packageRoot, spec.Source ?? "", beforeCommit);
                     });
                 }
@@ -4093,6 +4335,98 @@ namespace OptScalerNR.Launcher
                 if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
                 File.Copy(srcPath, dstPath, true);
                 return;
+            }
+        }
+
+        static readonly string[] DlssnrWin32CompatPaths = new[]
+        {
+            "reshade/ReShade32.dll",
+            "reshade/dlssnr_amd.addon32",
+            "reshade/vk-override/implicit_layer/ReShade32.json",
+            "dxvk/x86/d3d9.dll",
+            "dxvk/x86/dxgi.dll",
+            "vulkan/x86/vulkan-1.dll",
+            "vulkan/x86/Vulkan-Loader-LICENSE.txt",
+            "vulkan/x86/Vulkan-Loader-PATCHES.diff",
+        };
+
+        static readonly HashSet<string> DlssnrWin32CompatPePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "reshade/ReShade32.dll",
+            "reshade/dlssnr_amd.addon32",
+            "dxvk/x86/d3d9.dll",
+            "dxvk/x86/dxgi.dll",
+            "vulkan/x86/vulkan-1.dll",
+        };
+
+        public static bool HasBundledWin32Compat(byte[] zipBytes)
+        {
+            if (zipBytes == null || zipBytes.Length == 0) return false;
+            try
+            {
+                using (var ms = new MemoryStream(zipBytes, false))
+                using (var za = new ZipArchive(ms, ZipArchiveMode.Read, false))
+                {
+                    if (za.Entries.Count > MaxDlssnrEntries) return false;
+                    string stripPrefix = "";
+                    string onlyRoot = null;
+                    bool allUnderRoot = true;
+                    foreach (var entry in za.Entries)
+                    {
+                        var rel = CleanZipRelPath(entry.FullName);
+                        if (rel == null) continue;
+                        var slash = rel.IndexOf('/');
+                        var top = slash >= 0 ? rel.Substring(0, slash) : rel;
+                        if (onlyRoot == null) onlyRoot = top;
+                        else if (!string.Equals(onlyRoot, top, StringComparison.OrdinalIgnoreCase)) { allUnderRoot = false; break; }
+                        if (slash < 0 && !entry.FullName.EndsWith("/", StringComparison.Ordinal) && !entry.FullName.EndsWith("\\", StringComparison.Ordinal))
+                        {
+                            allUnderRoot = false;
+                            break;
+                        }
+                    }
+                    if (allUnderRoot && !string.IsNullOrEmpty(onlyRoot))
+                        stripPrefix = onlyRoot + "/";
+
+                    var map = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var entry in za.Entries)
+                    {
+                        if (entry.FullName.EndsWith("/", StringComparison.Ordinal) || entry.FullName.EndsWith("\\", StringComparison.Ordinal))
+                            continue;
+                        var rel = CleanZipRelPath(entry.FullName);
+                        if (rel == null) continue;
+                        if (stripPrefix.Length > 0 && rel.StartsWith(stripPrefix, StringComparison.OrdinalIgnoreCase))
+                            rel = rel.Substring(stripPrefix.Length);
+                        map[rel] = entry;
+                    }
+
+                    const int maxCompatPeBytes = 32 * 1024 * 1024;
+                    foreach (var req in DlssnrWin32CompatPaths)
+                    {
+                        ZipArchiveEntry entry;
+                        if (!map.TryGetValue(req, out entry)) return false;
+                        if (!DlssnrWin32CompatPePaths.Contains(req)) continue;
+                        if (entry.Length < MinPeBytes || entry.Length > maxCompatPeBytes) return false;
+                        var data = new byte[(int)entry.Length];
+                        using (var s = entry.Open())
+                        {
+                            var off = 0;
+                            while (off < data.Length)
+                            {
+                                var n = s.Read(data, off, data.Length - off);
+                                if (n <= 0) break;
+                                off += n;
+                            }
+                            if (off != data.Length) return false;
+                        }
+                        if (!IsValidPe(data, false, true, maxCompatPeBytes)) return false;
+                    }
+                    return true;
+                }
+            }
+            catch
+            {
+                return false;
             }
         }
 

@@ -55,7 +55,7 @@ La serie `2.x` deja atrás las compilaciones modificadas de `OptiScaler.dll` y a
 
 ### Instalación con el lanzador gráfico en Windows (Recomendado)
 
-1. **Descargar y descomprimir**: Descargue `OptiScaler-NR-Windows-<version>.zip` desde [Releases](https://github.com/TheAutomatic/dlss-5-amd-project/releases) y descomprímalo por completo.
+1. **Descargar y descomprimir**: Descargue `RedOtter-Windows-<version>.zip` desde [Releases](https://github.com/TheAutomatic/dlss-5-amd-project/releases) y descomprímalo por completo.
 2. **Abrir el lanzador**: Haga doble clic en **`RedOtter.exe`** para abrir el lanzador **`RedOtter`**.
 3. **Seleccionar juego y modo de despliegue**:
    - Elija el juego en la lista izquierda (o pulse **`+`** arriba a la derecha para añadir el `.exe` del juego o una instancia de RTX Remix Minecraft; en Unreal Engine suele ser `<Game>\Binaries\Win64\*-Shipping.exe`);
@@ -73,10 +73,10 @@ La serie `2.x` deja atrás las compilaciones modificadas de `OptiScaler.dll` y a
 
 ### Lanzador gráfico en Linux / SteamOS (Proton, experimental)
 
-Descargue `OptiScaler-NR-Linux-x86_64-<version>.tar.gz` (juegos de 64 bits: OptiScaler con DLSSNR-AMD + OtterRR + CameraFilters + OptiPatcher + ReShade + RTX Remix MC experimental) o `OptiScaler-NR-Linux-i686-<version>.tar.gz` (juegos de 32 bits: solo ReShade Feeder):
+Descargue `RedOtter-Linux-x86_64-<version>.tar.gz` (juegos de 64 bits: OptiScaler con DLSSNR-AMD + OtterRR + CameraFilters + OptiPatcher + ReShade + RTX Remix MC experimental) o `RedOtter-Linux-i686-<version>.tar.gz` (juegos de 32 bits: solo ReShade Feeder):
 
 ```bash
-tar -xzf OptiScaler-NR-Linux-x86_64-<version>.tar.gz && cd OptiScaler-NR-Linux-x86_64-<version>
+tar -xzf RedOtter-Linux-x86_64-<version>.tar.gz && cd RedOtter-Linux-x86_64-<version>
 ./OptiScalerNR-Launcher.sh                   # lanzador gráfico (python3 >= 3.8; escanea Steam / Heroic / Lutris)
 ./OptiScalerNR-Launcher.sh --install-desktop # añadir al menú de aplicaciones
 bash uninstall.sh "/ruta/a/la/carpeta/del/juego"
@@ -121,6 +121,8 @@ En las **Opciones de lanzamiento** de Steam, copie la línea mostrada por el lan
 Este software es completamente gratuito para uso personal no comercial. **Se prohíbe la reventa comercial, paquetes/grupos/descargas de pago o servicios de instalación/ajuste de pago.** Si pagó por él, solicite un reembolso de inmediato.
 
 **Las modificaciones no comerciales, reempaquetados y obras derivadas DEBEN cumplir con [NOTICE](NOTICE)**: pueden acreditar a sus propios autores, pero DEBEN conservar intactos los créditos del autor original (`TheAutomatic`), todos los avisos de derechos de autor upstream, la URL del repositorio oficial y todas las líneas `Required Notice:`. **Se prohíbe eliminar créditos o alterar los metadatos/números de versión binarios para hacerse pasar por autor original.**
+
+Este proyecto **no da la bienvenida ni otorga licencia** a Anthropic, PBC, sus afiliados, empleados, rastreadores (incluido ClaudeBot) ni modelos/servicios para usar, rastrear o entrenar con este repositorio; consulte [NOTICE](NOTICE) para más detalles.
 
 Los textos completos de licencia de todos los componentes upstream y de terceros se incluyen en `Licenses/` junto con [NOTICE](NOTICE):
 

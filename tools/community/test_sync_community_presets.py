@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+"""Unit tests for tools/community/sync_community_presets.py."""
+from __future__ import annotations
+
+import base64
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import sync_community_presets as scp
+
+
+def make_mz5(game: str = "Cyberpunk2077", note: str = "", lines: list[str] | None = None) -> str:
+    if lines is None:
+        lines = ["G\tRenoDX\tNRIntensity\t0.85", "L\t1\tEnabled\t1"]
+    b64 = base64.b64encode("\n".join(lines).encode("utf-8")).decode("ascii")
+    payload = f"1|{game}|{note}|{b64}"
+    crc = f"{scp.crc16_ccitt(payload):04X}"
+    return f"MZ5:{payload};{crc}"
+
+
+def make_mz6(game: str = "Cyberpunk2077", note: str = "", lines: list[str] | None = None) -> str:
+    if lines is None:
+        lines = ["G\tRenoDX\tNRIntensity\t0.85", "C\tCameraFilters\tEnable\t1", "C\tCameraFilters\tSaturation\t1.2"]
+    b64 = base64.b64encode("\n".join(lines).encode("utf-8")).decode("ascii")
+    payload = f"1|{game}|{note}|{b64}"
+    crc = f"{scp.crc16_ccitt(payload):04X}"
+    return f"MZ6:{payload};{crc}"
+
+
+class CommunityPresetsSyncTests(unittest.TestCase):
+    def test_validate_mz5_valid_and_rejects_bad_inputs(self) -> None:
+        code = make_mz5("Cyberpunk2077")
+        norm, tag = scp.validate_share_code(code, "cyberpunk2077")
+        self.assertEqual(norm, code)
+        self.assertEqual(tag, "Cyberpunk2077")
+
+        bad_crc = code[:-1] + ("0" if code[-1] != "0" else "1")
+        with self.assertRaises(scp.ValidationError):
+            scp.validate_share_code(bad_crc, "Cyberpunk2077")
+
+        with self.assertRaises(scp.ValidationError):
+            scp.validate_share_code(make_mz5("Cyberpunk2077", note="promo link"), "Cyberpunk2077")
+
+        with self.assertRaises(scp.ValidationError):
+            scp.validate_share_code(code, "AlanWake2")
+
+        with self.assertRaises(scp.ValidationError):
+            scp.validate_share_code("MZ3:abc;0000", "Cyberpunk2077")
+
+    def test_validate_mz6_kinds_and_security_guards(self) -> None:
+        combined = make_mz6(
+            "Cyberpunk2077",
+            lines=[
+                "G\tRenoDX\tNRIntensity\t0.85",
+                "C\tCameraFilters\tEnable\t1",
+                "C\tCameraFilters\tSaturation\t1.25",
+                "C\tCameraFilters\tCasEnable\ttrue",
+            ],
+        )
+        norm, tag = scp.validate_share_code(combined, "cyberpunk2077", expected_kind="dlssnr-cf-mz6")
+        self.assertEqual(norm, combined)
+        self.assertEqual(tag, "Cyberpunk2077")
+
+        cf_only = make_mz6(
+            "AlanWake2",
+            lines=["C\tCameraFilters\tEnable\t1", "C\tCameraFilters\tContrast\t1.10"],
+        )
+        norm_cf, tag_cf = scp.validate_share_code(cf_only, "AlanWake2", expected_kind="camerafilters-mz6")
+        self.assertEqual(norm_cf, cf_only)
+        self.assertEqual(tag_cf, "AlanWake2")
+
+        # Reject C row inside MZ5
+        with self.assertRaises(scp.ValidationError):
+            scp.validate_share_code(
+                make_mz5("Cyberpunk2077", lines=["G\tRenoDX\tNRIntensity\t0.85", "C\tCameraFilters\tEnable\t1"]),
+                "Cyberpunk2077",
+                expected_kind="dlssnr-mz5",
+            )
+        # Reject disallowed keys (including diagnostic keys)
+        for bad_key in ("Language", "CjkFontPath", "AutoApplyPreset", "LutPath", "ShaderDump", "ShaderHotReload", "PerfLog", "GpuTiming", "HdrHistogram", "DebugView", "HudDebug"):
+            with self.assertRaises(scp.ValidationError):
+                scp.validate_share_code(
+                    make_mz6("Cyberpunk2077", lines=[f"C\tCameraFilters\t{bad_key}\t1"]),
+                    "Cyberpunk2077",
+                    expected_kind="camerafilters-mz6",
+                )
+        # Reject non-numeric/bool values, full-width Unicode digits, and decimal overflow
+        for bad_val in ("http://evil", "\uff14", "9" * 32):
+            with self.assertRaises(scp.ValidationError):
+                scp.validate_share_code(
+                    make_mz6("Cyberpunk2077", lines=[f"C\tCameraFilters\tSaturation\t{bad_val}"]),
+                    "Cyberpunk2077",
+                    expected_kind="camerafilters-mz6",
+                )
+        # Reject duplicate C keys
+        with self.assertRaises(scp.ValidationError):
+            scp.validate_share_code(
+                make_mz6("Cyberpunk2077", lines=["C\tCameraFilters\tSaturation\t1.1", "C\tCameraFilters\tsaturation\t1.2"]),
+                "Cyberpunk2077",
+                expected_kind="camerafilters-mz6",
+            )
+        # Reject control chars, duplicate G/L keys, Unicode layer numbers, and 0.1.1 keys in MZ5
+        with self.assertRaises(scp.ValidationError):
+            scp.validate_share_code(
+                make_mz5("Cyberpunk2077", lines=["G\tNetwork\tModel\tSMALL\r"]),
+                "Cyberpunk2077",
+                expected_kind="dlssnr-mz5",
+            )
+        with self.assertRaises(scp.ValidationError):
+            scp.validate_share_code(
+                make_mz5("Cyberpunk2077", lines=["G\tNetwork\tModel\tSMALL\x00"]),
+                "Cyberpunk2077",
+                expected_kind="dlssnr-mz5",
+            )
+        with self.assertRaises(scp.ValidationError):
+            scp.validate_share_code(
+                make_mz5("Cyberpunk2077", lines=["G\tNetwork\tModel\tSMALL", "G\tNetwork\tmodel\tORIGINAL"]),
+                "Cyberpunk2077",
+                expected_kind="dlssnr-mz5",
+            )
+        with self.assertRaises(scp.ValidationError):
+            scp.validate_share_code(
+                make_mz5("Cyberpunk2077", lines=["L\t1\tIntensity\t0.5", "L\t1\tintensity\t0.8"]),
+                "Cyberpunk2077",
+                expected_kind="dlssnr-mz5",
+            )
+        with self.assertRaises(scp.ValidationError):
+            scp.validate_share_code(
+                make_mz5("Cyberpunk2077", lines=["L\t\u00b2\tEnabled\t1"]),
+                "Cyberpunk2077",
+                expected_kind="dlssnr-mz5",
+            )
+        with self.assertRaises(scp.ValidationError):
+            scp.validate_share_code(
+                make_mz5("Cyberpunk2077", lines=["G\tNetwork\tStyle Grade Acceleration\t1"]),
+                "Cyberpunk2077",
+                expected_kind="dlssnr-mz5",
+            )
+        # Accept pure NR MZ6 carrying 0.1.1 keys
+        nr_mz6 = make_mz6("Cyberpunk2077", lines=["G\tNetwork\tStyle Grade Acceleration\t1", "G\tRenoDX\tNRSpatialCenterX\t0.5"])
+        self.assertEqual(scp.validate_share_code(nr_mz6, "Cyberpunk2077", expected_kind="dlssnr-mz6")[1], "Cyberpunk2077")
+        with self.assertRaises(scp.ValidationError):
+            scp.validate_share_code(nr_mz6, "Cyberpunk2077", expected_kind="dlssnr-mz5")
+        # Reject kind/payload mismatches
+        with self.assertRaises(scp.ValidationError):
+            scp.validate_share_code(combined, "Cyberpunk2077", expected_kind="camerafilters-mz6")
+        with self.assertRaises(scp.ValidationError):
+            scp.validate_share_code(cf_only, "AlanWake2", expected_kind="dlssnr-cf-mz6")
+        with self.assertRaises(scp.ValidationError):
+            scp.validate_share_code(make_mz6("Cyberpunk2077", lines=["G\tRenoDX\tNRIntensity\t0.85"]), "Cyberpunk2077", expected_kind="dlssnr-cf-mz6")
+        with self.assertRaises(scp.ValidationError):
+            scp.validate_share_code(combined, "Cyberpunk2077", expected_kind="dlssnr-mz5")
+        with self.assertRaises(scp.ValidationError):
+            scp.validate_share_code(combined, "Cyberpunk2077", expected_kind="dlssnr-mz6")
+
+        cand_cf = scp.normalize_candidate(
+            {"kind": "camerafilters-mz6", "game": "AlanWake2", "gameName": "Alan Wake 2", "code": cf_only},
+            "inbox",
+        )
+        self.assertEqual(cand_cf["kind"], "camerafilters-mz6")
+
+    def test_tags_catalog_and_other_option(self) -> None:
+        tags_path = Path(__file__).resolve().parents[2] / "assets" / "community" / "tags.json"
+        tags_doc = json.loads(tags_path.read_text(encoding="utf-8"))
+        allowed, max_tags = scp.load_allowed_tags(tags_doc)
+        self.assertEqual(max_tags, 3)
+        self.assertIn("other", allowed)
+        self.assertIn("cinematic", allowed)
+        self.assertIn("shadow-lift", allowed)
+        self.assertEqual(
+            scp.sanitize_tags(["quality", "cinematic", "unknown", "other", "hdr"], allowed, max_tags),
+            ["quality", "cinematic", "other"],
+        )
+
+    def test_load_inbox_candidates_single_wrapped_and_invalid(self) -> None:
+        code1 = make_mz5("Cyberpunk2077", lines=["G\tRenoDX\tNRIntensity\t0.85"])
+        code2 = make_mz5("AlanWake2", lines=["G\tRenoDX\tNRIntensity\t0.70"])
+        with tempfile.TemporaryDirectory() as tmp:
+            inbox = Path(tmp)
+            sub = inbox / "submissions" / "2026-12"
+            sub.mkdir(parents=True)
+            (sub / "sub1.json").write_text(
+                json.dumps({
+                    "game": "Cyberpunk2077",
+                    "gameName": "Cyberpunk 2077",
+                    "code": code1,
+                    "versions": {"launcher": "2.3.3", "dlssnr": "0.1.1sp5"},
+                    "tags": ["quality", "cinematic"],
+                }),
+                encoding="utf-8",
+            )
+            (sub / "batch.json").write_text(
+                json.dumps({"presets": [{"id": "b-1", "game": "AlanWake2", "code": code2}]}),
+                encoding="utf-8",
+            )
+            (sub / "bad.json").write_text("{not valid json", encoding="utf-8")
+            (sub / "bad_code.json").write_text(
+                json.dumps({"game": "Cyberpunk2077", "code": make_mz5("Cyberpunk2077", note="spam")}),
+                encoding="utf-8",
+            )
+            (sub / "huge_ver.json").write_text(
+                json.dumps({"game": "Cyberpunk2077", "code": "MZ" + ("9" * 5000) + ":1|Cyberpunk2077||;0000"}),
+                encoding="utf-8",
+            )
+
+            items = scp.load_inbox_candidates(inbox, "submissions")
+            self.assertEqual(len(items), 2)
+            by_game = {x["game"]: x for x in items}
+            self.assertEqual(by_game["Cyberpunk2077"]["versions"]["dlssnr"], "0.1.1sp5")
+            self.assertEqual(by_game["Cyberpunk2077"]["relayId"], "2026-12/sub1.json")
+            self.assertEqual(by_game["AlanWake2"]["relayId"], "b-1")
+
+    def test_game_aliases_unify_exe_and_display_name(self) -> None:
+        code = make_mz5("b1-Win64-Shipping")
+        cand = scp.normalize_candidate(
+            {"game": "b1-Win64-Shipping", "gameName": "BMW test", "code": code, "createdAt": "2026-12-16T00:00:00Z"},
+            "inbox",
+        )
+        aliases = {
+            "schema": 1,
+            "aliases": {
+                "b1-Win64-Shipping": {
+                    "canonicalExe": "b1-Win64-Shipping",
+                    "displayName": "Black Myth: Wukong",
+                    "displayNameZh": "黑神话：悟空",
+                    "displayNameEn": "Black Myth: Wukong",
+                }
+            },
+        }
+        merged = scp.merge_presets({"schema": 1, "nextId": 1, "presets": []}, [cand], {}, aliases)
+        p = merged["presets"][0]
+        self.assertEqual(p["exe"], "b1-Win64-Shipping")
+        self.assertEqual(p["game"], "b1-Win64-Shipping")
+        self.assertEqual(p["gameName"], "Black Myth: Wukong")
+        self.assertEqual(p["gameNameZh"], "黑神话：悟空")
+        self.assertEqual(p["gameNameEn"], "Black Myth: Wukong")
+
+    def test_shipped_game_aliases_normalize_real_titles(self) -> None:
+        aliases_path = Path(__file__).resolve().parents[2] / "assets" / "community" / "game-aliases.json"
+        aliases = json.loads(aliases_path.read_text(encoding="utf-8"))
+        for exe, expected_zh, expected_en, expected_canon in (
+            ("ZenlessZoneZero", "绝区零", "Zenless Zone Zero", "ZenlessZoneZero"),
+            ("SB-Win64-Shipping", "剑星", "Stellar Blade", "SB-Win64-Shipping"),
+            ("PBZ", "影之刃零", "Phantom Blade Zero", "PBZ"),
+            ("PBZ-Win64-Shipping", "影之刃零", "Phantom Blade Zero", "PBZ"),
+            ("ForzaHorizon6_loader", "极限竞速：地平线 6", "Forza Horizon 6", "ForzaHorizon6"),
+            ("FallenDoll", "堕落玩偶", "Fallen Doll", "FallenDoll-Win64-Shipping"),
+            ("FallenDollLauncher", "堕落玩偶", "Fallen Doll", "FallenDoll-Win64-Shipping"),
+            ("SandFall-Win64-Shipping", "光与影：33 号远征队", "Clair Obscur: Expedition 33", "SandFall-Win64-Shipping"),
+            ("SandFall-WinGDK-Shipping", "光与影：33 号远征队", "Clair Obscur: Expedition 33", "SandFall-Win64-Shipping"),
+            ("DevilMayCry5", "鬼泣 5", "Devil May Cry 5", "DevilMayCry5"),
+            ("SWGR-Win64-Shipping", "星球大战：银河竞速", "STAR WARS: Galactic Racer", "SWGR-Win64-Shipping"),
+            ("yysls", "燕云十六声", "Where Winds Meet", "wwm"),
+            ("YuanShen", "原神", "Genshin Impact", "GenshinImpact"),
+        ):
+            rec = {"exe": exe, "game": exe, "gameName": exe}
+            scp.apply_game_alias(rec, aliases)
+            self.assertEqual(rec["game"], expected_canon)
+            self.assertEqual(rec["gameNameZh"], expected_zh)
+            self.assertEqual(rec["gameNameEn"], expected_en)
+        # Ensure generic engine/bridge names are never aliased to a specific game
+        for generic in ("Client-Win64-Shipping", "Game", "Launcher", "NvRemixBridge"):
+            self.assertNotIn(generic.lower(), {k.lower() for k in aliases["aliases"]})
+
+    def test_merge_dedup_id_stability_and_blocklist(self) -> None:
+        code1 = make_mz5("Cyberpunk2077", lines=["G\tRenoDX\tNRIntensity\t0.85"])
+        code2 = make_mz5("AlanWake2", lines=["G\tRenoDX\tNRIntensity\t0.70"])
+        c1 = scp.normalize_candidate(
+            {"game": "Cyberpunk2077", "gameName": "Cyberpunk 2077", "code": code1, "createdAt": "2026-12-15T01:00:00Z", "useCount": 2, "relayId": "sub1.json"},
+            "inbox",
+        )
+        c2 = scp.normalize_candidate(
+            {"game": "AlanWake2", "gameName": "Alan Wake 2", "code": code2, "createdAt": "2026-12-15T02:00:00Z", "useCount": 7, "relayId": "sub2.json"},
+            "inbox",
+        )
+        merged1 = scp.merge_presets({"schema": 1, "nextId": 1, "presets": []}, [c1, c2], {})
+        self.assertEqual(len(merged1["presets"]), 2)
+        # External useCount from inbox is always ignored (forced to 0) to prevent spoofing
+        for p in merged1["presets"]:
+            self.assertEqual(p["useCount"], 0)
+        # Re-syncing preserves existing archived useCount and ignores inflated candidate useCount
+        merged1["presets"][0]["useCount"] = 5
+        target_game = merged1["presets"][0]["game"]
+        c1_spoof = dict(c1, useCount=999999)
+        merged2 = scp.merge_presets(merged1, [c1_spoof], {})
+        kept = [p for p in merged2["presets"] if p["game"] == target_game][0]
+        self.assertEqual(kept["useCount"], 5)
+
+        # Surge protection aborts when new presets exceed max_new_per_sync
+        with self.assertRaises(scp.ValidationError):
+            scp.merge_presets({"schema": 1, "nextId": 1, "presets": []}, [c1, c2], {}, max_new_per_sync=1)
+
+        merged3 = scp.merge_presets(merged2, [], {"blockedPresetIds": ["1"], "blockedRelayIds": ["sub2.json"]})
+        self.assertEqual(merged3["presets"], [])
+
+    def test_merge_skips_blocked_future_preset_ids_without_dropping_candidate(self) -> None:
+        code1 = make_mz5("Cyberpunk2077", lines=["G\tRenoDX\tNRIntensity\t0.85"])
+        code2 = make_mz5("AlanWake2", lines=["G\tRenoDX\tNRIntensity\t0.70"])
+        code3 = make_mz5("DevilMayCry5", lines=["G\tRenoDX\tNRIntensity\t0.65"])
+        c1 = scp.normalize_candidate({"game": "Cyberpunk2077", "code": code1, "createdAt": "2026-12-15T01:00:00Z"}, "inbox")
+        c2 = scp.normalize_candidate({"game": "AlanWake2", "code": code2, "createdAt": "2026-12-15T02:00:00Z"}, "inbox")
+        c3 = scp.normalize_candidate({"game": "DevilMayCry5", "code": code3, "createdAt": "2026-12-15T03:00:00Z"}, "inbox")
+        merged = scp.merge_presets(
+            {"schema": 1, "nextId": 3, "presets": []},
+            [c1, c2, c3],
+            {"blockedPresetIds": ["1", "2", "5"]},
+        )
+        self.assertEqual(len(merged["presets"]), 3)
+        self.assertEqual(sorted(p["id"] for p in merged["presets"]), ["3", "4", "6"])
+        self.assertEqual(merged["nextId"], 7)
+
+    def test_relay_circuit_breaker_trips_and_recovers(self) -> None:
+        manifest = {"communityPresets": {"enabled": True}}
+        relay_cfg = {
+            "relayEndpoint": "https://relay.example.com",
+            "mirrorIndexUrl": "https://relay.example.com/presets.json",
+            "maxConsecutiveFailures": 2,
+            "consecutiveFailures": 0,
+        }
+        scp.update_relay_circuit_breaker(manifest, relay_cfg, True)
+        self.assertEqual(manifest["communityPresets"]["relayStatus"], "healthy")
+        scp.update_relay_circuit_breaker(manifest, relay_cfg, False)
+        self.assertEqual(manifest["communityPresets"]["relayStatus"], "healthy")
+        scp.update_relay_circuit_breaker(manifest, relay_cfg, False)
+        self.assertEqual(manifest["communityPresets"]["relayEndpoint"], "")
+        self.assertEqual(manifest["communityPresets"]["relayStatus"], "degraded")
+        scp.update_relay_circuit_breaker(manifest, relay_cfg, True)
+        self.assertEqual(manifest["communityPresets"]["relayStatus"], "healthy")
+
+
+if __name__ == "__main__":
+    unittest.main()
