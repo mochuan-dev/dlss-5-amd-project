@@ -658,13 +658,15 @@ nl = "\r\n" if "\r\n" in raw else "\n"
 lines = raw.split(nl)
 wanted = {("Plugins", "LoadAsiPlugins"): "true", ("Log", "LogToFile"): "true", ("Log", "LogLevel"): "2"}
 if want_nr == "on": wanted[("Menu", "FGShortcutKey")] = "-1"
-# OpenRR's policy choice authorizes these keys; auto keeps Dxgi=auto (CheckQuirks/OptiPatcher) while Vulkan stays true;
-# disabling OpenRR hands all spoofing keys back to OptiScaler (auto).
-spoof_vals = (
-    {"Dxgi": "true" if mode == "full" else "auto", "Vulkan": "true", "VulkanExtensionSpoofing": "true"}
-    if want_openrr == "on"
-    else ({"Dxgi": "auto", "Vulkan": "auto", "VulkanExtensionSpoofing": "auto"} if prior == "1" else {})
-)
+# AmdSpoofing.asi answers OS-level queries (SetupAPI / D3DKMT / User32 / driver registry values), so keep
+# OptiScaler's own Registry/User32/D3DFeatureLevel spoofing off: that avoids two hook chains on the same
+# APIs and keeps one identity. OpenRR's policy choice authorizes Dxgi/Vulkan/VulkanExtensionSpoofing only;
+# auto keeps Dxgi=auto (CheckQuirks/OptiPatcher) while Vulkan stays true.
+spoof_vals = {"Registry": "false", "User32": "false", "D3DFeatureLevel": "false"}
+if want_openrr == "on":
+    spoof_vals.update({"Dxgi": "true" if mode == "full" else "auto", "Vulkan": "true", "VulkanExtensionSpoofing": "true"})
+elif prior == "1":
+    spoof_vals.update({"Dxgi": "auto", "Vulkan": "auto", "VulkanExtensionSpoofing": "auto"})
 for key, val in spoof_vals.items():
     wanted[("Spoofing", key)] = val
 lookup = {(section.casefold(), key.casefold()): value for (section, key), value in wanted.items()}
@@ -683,7 +685,8 @@ for i, line in enumerate(lines):
             lines[i] = f"{key_name}={lookup[k]}"; seen.add(k)
 # Kept/older INIs may omit the entire section or individual spoofing keys.
 if spoof_vals:
-    missing = [key for key in ("Dxgi", "Vulkan", "VulkanExtensionSpoofing") if ("spoofing", key.casefold()) not in seen]
+    missing = [key for key in ("Dxgi", "Vulkan", "VulkanExtensionSpoofing", "Registry", "User32", "D3DFeatureLevel")
+               if key in spoof_vals and ("spoofing", key.casefold()) not in seen]
     if missing:
         start = next((i for i, line in enumerate(lines) if re.match(r"^\s*\[Spoofing\]\s*$", line.lstrip("\ufeff"), re.IGNORECASE)), None)
         if start is None:

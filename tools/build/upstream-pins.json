@@ -90,7 +90,7 @@
       "x86_64": {
         "archiveName": "RedOtter-dlssnr-linux64-0.1.1sp10-rdna3-local.tar.gz",
         "archiveUrl": "https://github.com/mochuan-dev/dlss-5-amd-project/releases/download/v2.3.7-rdna3-test/RedOtter-dlssnr-linux64-0.1.1sp10-rdna3-local.tar.gz",
-        "archiveSha256": "33de5cb8fc60057e035696cd24a1f0856f1fc88c86bc75bbee38126f47569415"
+        "archiveSha256": "d07f0198714a243f0fe070608f9d6b6621ee3a35a824a03662cee93815c63c1a"
       },
       "i686": {
         "archiveName": "DLSSNR-AMD-Vulkan-Linux-0.1.1sp10-rdna3-local-i686.tar.gz",

@@ -399,17 +399,18 @@ def patch_optiscaler_ini(
         wanted[("Upscalers", "Dx12Upscaler")] = "OpenSR"
     if want_nr:
         wanted[("Menu", "FGShortcutKey")] = "-1"
+    # AmdSpoofing.asi owns the OS-level identity (SetupAPI / D3DKMT / User32 / driver registry values); keep
+    # OptiScaler's Registry/User32/D3DFeatureLevel spoof off so the two hook chains never overlap.
+    spoof_vals = {"Registry": "false", "User32": "false", "D3DFeatureLevel": "false"}
     if want_openrr:
         is_full = openrr_spoof == "full"
-        spoof_vals = {
+        spoof_vals.update({
             "Dxgi": "true" if is_full else "auto",
             "Vulkan": "true" if is_full else ("auto" if vulkan_auto else "true"),
             "VulkanExtensionSpoofing": "true",
-        }
+        })
     elif prior_openrr:
-        spoof_vals = {"Dxgi": "auto", "Vulkan": "auto", "VulkanExtensionSpoofing": "auto"}
-    else:
-        spoof_vals = {}
+        spoof_vals.update({"Dxgi": "auto", "Vulkan": "auto", "VulkanExtensionSpoofing": "auto"})
     for key, val in spoof_vals.items():
         wanted[("Spoofing", key)] = val
 
@@ -465,8 +466,9 @@ def patch_optiscaler_ini(
     # Ensure [Spoofing] keys exist even if a stripped/custom INI omitted them.
     if spoof_vals:
         missing_spoof = [
-            (key, spoof_vals[key]) for key in ("Dxgi", "Vulkan", "VulkanExtensionSpoofing")
-            if ("spoofing", key.casefold()) not in seen
+            (key, spoof_vals[key])
+            for key in ("Dxgi", "Vulkan", "VulkanExtensionSpoofing", "Registry", "User32", "D3DFeatureLevel")
+            if key in spoof_vals and ("spoofing", key.casefold()) not in seen
         ]
         _ensure_ini_keys(lines, "Spoofing", missing_spoof)
 
