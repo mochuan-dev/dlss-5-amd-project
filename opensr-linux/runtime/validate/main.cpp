@@ -6,7 +6,8 @@
 //   host variations (same output expected): --pad N (every texture N texels larger, the frame in a subrect at (N, N)),
 //   --states (inputs in PIXEL_SHADER_RESOURCE / DEPTH_READ, output in COMMON), --maxr W H (context maximum above the
 //   render size), --c11 (colour R11G11B10F: other bits), --c9e5 (colour R9G9B9E5_SHAREDEXP), --c9e5ref (the same values
-//   in an RGBA16F texture, alpha 1: the two must give the same output), --d32 (depth D32_FLOAT); --srgb: LDR colour c / (1 + c)
+//   in an RGBA16F texture, alpha 1: the two must give the same output), --d32 (depth D32_FLOAT), --dfmt N (a depth-stencil
+//   texture of DXGI format N); --srgb: LDR colour c / (1 + c)
 //   sRGB-encoded into an R8G8B8A8_UNORM_SRGB texture, --srgbref: the same bytes decoded (f16 of the exact curve) in an
 //   RGBA16F texture (the two must give the same output)
 //   dynamic resolution: --down W H (every frame rendered at W x H: the kit frame sampled at the nearest texel, motion
@@ -20,12 +21,31 @@
 //   (the same halves as without it, or as --mv16 with --mvhi) in an R16G16B16A16_FLOAT texture, NaN / inf / denormals in
 //   blue and alpha (what a game leaves there; same output expected); --badout: the
 //   output box one texel past the texture (Evaluate must refuse it); --ofmt F: output texture 1 RGBA8, 2 BGRA8,
-//   3 RGB10A2, 10 R11G11B10F, 11 RGBA32F, 13 R9G9B9E5 (no UAV; frames written as f%04d.raw, rows of the format's texels)
+//   3 RGB10A2, 10 R11G11B10F, 11 RGBA32F, 13 R9G9B9E5, 14 RGBA8_SRGB, 15 BGRA8_SRGB (13-15 no UAV; frames written as f%04d.raw, rows of the format's texels)
+//   --efmt N: the exposure in a texture of DXGI format N (54 R16F, 34 RG16F, 10 RGBA16F, 16 RG32F, 2 RGBA32F, 56 R16_UNORM,
+//   which is copied), its texel at (1, 0) of 2 x 1; --expodrop: no exposure texture on frames 2, 3 of every 5
+//   --inplace: the output is the colour texture itself (render size = output size, no --ofmt; same output expected)
 //   --cfmt F: colour texture in DXGI format F with 8-byte texels (11 = R16G16B16A16_UNORM: Evaluate must refuse it);
 //   --failok: a refused frame is reported and its list still submitted (with OSR_VAL_D3D12_DEBUG: the list left balanced)
 //   --cycle N: the kit has N frames, read back and forth (0..N-1, N-2..1, ...) for runs longer than the kit (drift)
 //   --cycles N: after the run, N times a new context made, the old one destroyed and 2 frames on the new one; the
 //   process's private bytes, handles and local video memory printed after each (leaks)
+//   --dropcheck N: the process's first N dispatches are not recorded (nothing more runs on the GPU for it), so the runtime's
+//   first N pipeline checks read a wrong output: 1 = the PSOs without our root signature take over (same output expected),
+//   2 = those fail too and Create must refuse, as it would with a layer or a driver that breaks them
+//   --discard F: frame F's list is recorded and reset without being executed, which D3D12 allows (the frames after it are
+//   written as usual; given again, one more frame), --late K: that Reset comes after K more frames were recorded;
+//   --reset F: frame F asks for a reset (as frame 0 does; may be given again)
+//   --skip F: frame F is evaluated inside an open query, where the list cannot be cut (OSR_VK_EXEC=1: its output is not
+//   written; may be given again)
+//   --unhooked F: frame F's list goes to the queue behind the runtime's hook (OSR_VK_EXEC=1: its second half never runs, the next Evaluate must refuse), --unhookedlate F: the same, reset before the GPU gets to it
+//   --tight DIR: the game's textures with USE_TIGHT_ALIGNMENT (Agility SDK 1.618, Pragmata's motion vectors), DIR the folder
+//   of its D3D12Core.dll from the exe's; --tightref DIR: that SDK without the flag (same output expected)
+//   --fc F / --fd F / --fe F / --fm F: colour / depth / exposure / motion in a texture of DXGI format F, the kit's values
+//   rounded to it (formats.hpp); --fref: those rounded values in the usual texture instead, motion in RG32F (same output expected);
+//   --mvn S: the vectors divided by S (UNORM / SNORM motion), S in the MV scale; --fo F: the output in DXGI format F
+//   osr_rt_validate --fmtout <dir of --fo F> <dir without it> <ow> <oh> <frames> <F>: its frames against the encoding of the others
+//   osr_rt_validate --fmthw: every format of formats.hpp read by an SRV of the GPU against the CPU's reading
 //   osr_rt_validate --gen <dir> <rw> <rh> <frames>: writes a synthetic kit sequence (gen_kit below)
 //   osr_rt_validate --score <out dir> <ref dir> <ow> <oh> <frames> [mk]: compares written frames with references (score below)
 //   osr_rt_validate --check <nvngx_dlss.dll>: whether the runtime takes that DLL's weights (check_dll below)
@@ -35,10 +55,15 @@
 #include <windows.h>
 #include <d3d12.h>
 #include <d3d12sdklayers.h>
+#include <d3dcompiler.h>
 #include <dxgi1_6.h>
 #include <psapi.h>
 
+#include "formats.hpp"
 #include "opensr_api.h"
+
+#pragma comment(lib, "d3dcompiler.lib")
+#pragma comment(lib, "dxguid.lib")   // CLSID_D3D12SDKConfiguration
 
 #include <algorithm>
 #include <cmath>
@@ -47,6 +72,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -66,6 +92,16 @@ struct Host {
     ID3D12GraphicsCommandList* cl = nullptr;
     ID3D12Fence* fence = nullptr;
     uint64_t fv = 0;
+    const char* sdk = nullptr;   // --tight / --tightref
+    D3D12_RESOURCE_FLAGS tight = D3D12_RESOURCE_FLAG_NONE;
+    HRESULT create_device(IDXGIAdapter1* ad) {
+        if (!sdk) return D3D12CreateDevice(ad, D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&dev));
+        ID3D12SDKConfiguration1* cfg = nullptr;
+        ID3D12DeviceFactory* fac = nullptr;
+        check(D3D12GetInterface(CLSID_D3D12SDKConfiguration, IID_PPV_ARGS(&cfg)), "ID3D12SDKConfiguration1");
+        check(cfg->CreateDeviceFactory(618, sdk, IID_PPV_ARGS(&fac)), "CreateDeviceFactory(618)");
+        return fac->CreateDevice(ad, D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&dev));
+    }
     void init() {
         IDXGIFactory6* f = nullptr;
         check(CreateDXGIFactory2(0, IID_PPV_ARGS(&f)), "CreateDXGIFactory2");
@@ -78,11 +114,12 @@ struct Host {
         }
         if (!ad) throw std::runtime_error("no AMD adapter");
         debug_layer();
-        check(D3D12CreateDevice(ad, D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&dev)), "D3D12CreateDevice");
+        check(create_device(ad), "D3D12CreateDevice");
         debug_messages();
         ad->Release(), f->Release();
         D3D12_COMMAND_QUEUE_DESC qd{D3D12_COMMAND_LIST_TYPE_DIRECT};
         check(dev->CreateCommandQueue(&qd, IID_PPV_ARGS(&q)), "queue");
+        raw_execute = (*reinterpret_cast<decltype(raw_execute)**>(q))[10];
         check(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&ca)), "alloc");
         check(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, ca, nullptr, IID_PPV_ARGS(&cl)), "list");
         cl->Close();
@@ -131,14 +168,43 @@ struct Host {
         printf("d3d12 debug: %d messages\n", n);
         iq->UnregisterMessageCallback(dbg_cookie);   // messages at process exit would reach a Host already gone
     }
+    // --discard with --late: closed lists that never run, reset only `late` frames on
+    struct Aside { ID3D12CommandAllocator* ca; ID3D12GraphicsCommandList* cl; int left; };
+    std::vector<Aside> aside;
+    int late = 0;
     void begin() {
+        for (Aside& a : aside)
+            if (a.left-- == 0) check(a.cl->Reset(a.ca, nullptr), "late list reset"), check(a.cl->Close(), "close");
         check(ca->Reset(), "alloc reset");
         check(cl->Reset(ca, nullptr), "list reset");
     }
-    void submit() {
+    // ExecuteCommandLists as it is before the runtime hooks the queue's class (init)
+    void(STDMETHODCALLTYPE* raw_execute)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*) = nullptr;
+    enum How { Run, Discard, Unhooked, UnhookedLate };
+    void submit(How how = Run) {
         check(cl->Close(), "close");
+        if (how == Discard && late) {
+            aside.push_back({ca, cl, late});
+            check(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&ca)), "alloc");
+            check(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, ca, nullptr, IID_PPV_ARGS(&cl)), "list");
+            check(cl->Close(), "close");
+        }
+        if (how == Discard) return;
         ID3D12CommandList* l = cl;
-        q->ExecuteCommandLists(1, &l);
+        ID3D12Fence* gate = nullptr;
+        if (how == UnhookedLate) {
+            check(dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&gate)), "gate");
+            check(q->Wait(gate, 1), "gate wait");
+        }
+        if (how == Run) q->ExecuteCommandLists(1, &l);
+        else raw_execute(q, 1, &l);
+        if (gate) {
+            ID3D12CommandAllocator* other = nullptr;
+            check(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&other)), "alloc");
+            check(cl->Reset(other, nullptr), "list reset");
+            check(cl->Close(), "close");
+            check(gate->Signal(1), "gate signal");
+        }
         check(q->Signal(fence, ++fv), "signal");
         HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         fence->SetEventOnCompletion(fv, ev);
@@ -181,7 +247,7 @@ struct Host {
     ID3D12Resource* tex(uint32_t w, uint32_t h, DXGI_FORMAT f, D3D12_RESOURCE_STATES st,
                         D3D12_RESOURCE_FLAGS fl = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) {
         D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
-        D3D12_RESOURCE_DESC rd{D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, w, h, 1, 1, f, {1, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN, fl};
+        D3D12_RESOURCE_DESC rd{D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, w, h, 1, 1, f, {1, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN, fl | tight};
         ID3D12Resource* r = nullptr;
         check(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, st, nullptr, IID_PPV_ARGS(&r)), "texture");
         return r;
@@ -220,6 +286,7 @@ static void upload_tex(Host& h, ID3D12Resource* up, uint64_t up_off, ID3D12Resou
     D3D12_RESOURCE_BARRIER b = tr(t, st, D3D12_RESOURCE_STATE_COPY_DEST);
     h.cl->ResourceBarrier(1, &b);
     D3D12_RESOURCE_DESC rd = t->GetDesc();
+    rd.Alignment = 0;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
     h.dev->GetCopyableFootprints(&rd, 0, 1, up_off, &fp, nullptr, nullptr, nullptr);
     fp.Footprint.RowPitch = pitch;
@@ -406,11 +473,12 @@ static int score(const std::string& od, const std::string& rd, uint32_t ow, uint
             ++bad;
             continue;
         }
-        uint64_t h = 1469598103934665603ull, nonfin = 0;
+        uint64_t h = 1469598103934665603ull, nonfin = 0, black = 0;
         for (uint16_t v : px) {
             h = (h ^ (v & 255)) * 1099511628211ull, h = (h ^ (v >> 8)) * 1099511628211ull;
             nonfin += (v & 0x7C00) == 0x7C00;
         }
+        for (size_t i = 0; i < px.size(); i += 4) black += !((px[i] | px[i + 1] | px[i + 2]) & 0x7FFF);
         std::vector<float> blk(size_t(bw) * bh * 3, 0.0f);
         for (uint32_t y = 0; y < bh * 32; ++y)
             for (uint32_t x = 0; x < bw * 32; ++x)
@@ -431,7 +499,7 @@ static int score(const std::string& od, const std::string& rd, uint32_t ow, uint
         std::vector<uint16_t> rc(crop.size());
         if (!r.read(reinterpret_cast<char*>(&rh_), 8) || !r.read(reinterpret_cast<char*>(rb.data()), std::streamsize(rb.size() * 4)) ||
             !r.read(reinterpret_cast<char*>(rc.data()), std::streamsize(rc.size() * 2))) {
-            printf("frame %d: no reference, nonfinite %llu\n", f, (unsigned long long)nonfin);
+            printf("frame %d: no reference, nonfinite %llu, black %llu\n", f, (unsigned long long)nonfin, (unsigned long long)black);
             bad += nonfin != 0;
             continue;
         }
@@ -441,13 +509,118 @@ static int score(const std::string& od, const std::string& rd, uint32_t ow, uint
         for (size_t i = 0; i < rb.size(); ++i) eb += (double(blk[i]) - rb[i]) * (double(blk[i]) - rb[i]);
         auto db = [](double e, size_t n) { return e == 0 ? 999.0 : 10.0 * std::log10(double(n) / e); };
         const double pc = db(ec, size_t(C) * C * 3), pb = db(eb, rb.size());
-        if (h == rh_) printf("frame %d: identical, nonfinite %llu, hash %016llx\n", f, (unsigned long long)nonfin, (unsigned long long)h);
-        else printf("frame %d: centre %.2f dB, blocks %.2f dB, nonfinite %llu, hash %016llx (reference %016llx)\n", f, pc, pb,
-                    (unsigned long long)nonfin, (unsigned long long)h, (unsigned long long)rh_);
+        if (h == rh_) printf("frame %d: identical, nonfinite %llu, black %llu, hash %016llx\n", f, (unsigned long long)nonfin, (unsigned long long)black, (unsigned long long)h);
+        else printf("frame %d: centre %.2f dB, blocks %.2f dB, nonfinite %llu, black %llu, hash %016llx (reference %016llx)\n", f, pc, pb,
+                    (unsigned long long)nonfin, (unsigned long long)black, (unsigned long long)h, (unsigned long long)rh_);
         bad += nonfin != 0;
     }
     if (mk) printf("references written to %s\n", rd.c_str());
     return bad ? 3 : 0;
+}
+
+// --fmthw: 256 x 256 texels of every bit pattern (random ones past 16 bits) through a typed SRV into a buffer
+static int hw_check() {
+    static const char* src = "Texture2D<float4> t : register(t0); RWByteAddressBuffer o : register(u0);"
+                             "[numthreads(8, 8, 1)] void main(uint3 i : SV_DispatchThreadID) { o.Store4((i.y * 256 + i.x) * 16, asuint(t.Load(int3(i.xy, 0)))); }";
+    constexpr uint32_t W = 256, N = W * W;
+    Host h;
+    h.init();
+    ID3DBlob *cs = nullptr, *rs = nullptr, *err = nullptr;
+    check(D3DCompile(src, strlen(src), nullptr, nullptr, nullptr, "main", "cs_5_0", 0, 0, &cs, &err), "D3DCompile");
+    D3D12_DESCRIPTOR_RANGE range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0};
+    D3D12_ROOT_PARAMETER rp[2]{};
+    rp[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE, rp[0].DescriptorTable = {1, &range};
+    rp[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+    D3D12_ROOT_SIGNATURE_DESC rd{2, rp};
+    check(D3D12SerializeRootSignature(&rd, D3D_ROOT_SIGNATURE_VERSION_1, &rs, &err), "root signature");
+    ID3D12RootSignature* sig = nullptr;
+    check(h.dev->CreateRootSignature(0, rs->GetBufferPointer(), rs->GetBufferSize(), IID_PPV_ARGS(&sig)), "root signature");
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pd{};
+    pd.pRootSignature = sig, pd.CS = {cs->GetBufferPointer(), cs->GetBufferSize()};
+    ID3D12PipelineState* pso = nullptr;
+    check(h.dev->CreateComputePipelineState(&pd, IID_PPV_ARGS(&pso)), "pipeline");
+    D3D12_DESCRIPTOR_HEAP_DESC hd{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+    ID3D12DescriptorHeap* heap = nullptr;
+    check(h.dev->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&heap)), "heap");
+    ID3D12Resource *up = h.buf(N * 16, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ), *rb = h.buf(N * 16, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
+    D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
+    D3D12_RESOURCE_DESC bd{D3D12_RESOURCE_DIMENSION_BUFFER, 0, N * 16, 1, 1, 1, DXGI_FORMAT_UNKNOWN, {1, 0}, D3D12_TEXTURE_LAYOUT_ROW_MAJOR, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS};
+    ID3D12Resource* got = nullptr;
+    check(h.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&got)), "buffer");
+    int bad = 0;
+    for (const auto& x : fmtv::kFormats) {
+        if (!x.dxgi) continue;
+        const DXGI_FORMAT f = DXGI_FORMAT(x.dxgi);
+        D3D12_FEATURE_DATA_FORMAT_SUPPORT fs{f};
+        const bool known = SUCCEEDED(h.dev->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &fs, sizeof fs));
+        printf("DXGI %3d %-16s texture %d load %d render target %d UAV store %d: ", x.dxgi, x.layout, known && (fs.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE2D),
+               known && (fs.Support1 & D3D12_FORMAT_SUPPORT1_SHADER_LOAD), known && (fs.Support1 & D3D12_FORMAT_SUPPORT1_RENDER_TARGET),
+               known && (fs.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE));
+        if (!known || !(fs.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE2D) || !(fs.Support1 & D3D12_FORMAT_SUPPORT1_SHADER_LOAD)) {
+            printf("not read\n");
+            continue;
+        }
+        const fmtv::Codec c(x.layout);
+        std::vector<uint8_t> d(size_t(N) * c.bytes);
+        for (uint32_t i = 0, s = 1; i < d.size(); ++i) s = s * 1664525u + 1013904223u, d[i] = c.bytes > 2 ? uint8_t(s >> 24) : uint8_t(i / c.bytes >> (8 * (i % c.bytes)));
+        ID3D12Resource* t = h.tex(W, W, f, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_NONE);
+        h.begin();
+        upload_tex(h, up, 0, t, d, W, W, uint32_t(c.bytes), D3D12_RESOURCE_STATE_COMMON);
+        h.dev->CreateShaderResourceView(t, nullptr, heap->GetCPUDescriptorHandleForHeapStart());
+        h.cl->SetDescriptorHeaps(1, &heap), h.cl->SetComputeRootSignature(sig), h.cl->SetPipelineState(pso);
+        h.cl->SetComputeRootDescriptorTable(0, heap->GetGPUDescriptorHandleForHeapStart());
+        h.cl->SetComputeRootUnorderedAccessView(1, got->GetGPUVirtualAddress());
+        D3D12_RESOURCE_BARRIER b[2] = {tr(t, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE), tr(got, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)};
+        h.cl->ResourceBarrier(2, b);
+        h.cl->Dispatch(W / 8, W / 8, 1);
+        b[0] = tr(got, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        h.cl->ResourceBarrier(1, b);
+        h.cl->CopyBufferRegion(rb, 0, got, 0, N * 16);
+        b[0] = tr(got, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
+        h.cl->ResourceBarrier(1, b);
+        h.submit();
+        const float* m = nullptr;
+        check(rb->Map(0, nullptr, reinterpret_cast<void**>(const_cast<float**>(&m))), "map");
+        bad += fmtv::read_check(c, d, m);
+        rb->Unmap(0, nullptr);
+        t->Release();
+    }
+    h.debug_report();
+    return bad ? 3 : 0;
+}
+
+// --srgbout <dir> <f16 dir> <ow> <oh> <frames> <14|15>: the frames of an sRGB output texture (--ofmt 14 / 15) against the
+// sRGB encoding of the rgba16f frames of the same run: the largest difference in 8-bit steps, exit 3 above 1
+static int srgb_check(const std::string& od, const std::string& fd, uint32_t ow, uint32_t oh, int nf, int fmt) {
+    int bad = 0;
+    for (int f = 0; f < nf; ++f) {
+        char n[32];
+        snprintf(n, sizeof n, "/f%04d", f);
+        std::vector<uint8_t> a(size_t(ow) * oh * 4);
+        std::vector<uint16_t> b(a.size());
+        std::ifstream ia(od + n + ".raw", std::ios::binary), ib(fd + n + ".rgba16f", std::ios::binary);
+        if (!ia.read(reinterpret_cast<char*>(a.data()), std::streamsize(a.size())) || !ib.read(reinterpret_cast<char*>(b.data()), std::streamsize(b.size() * 2))) {
+            printf("frame %d: MISSING\n", f), ++bad;
+            continue;
+        }
+        double mx = 0;
+        for (size_t i = 0; i < a.size(); ++i) {
+            const size_t k = i % 4;
+            const double c = std::clamp(double(DirectX_h2f(b[i])), 0.0, 1.0);
+            const double e = k == 3 ? c : c <= 0.0031308 ? 12.92 * c : 1.055 * std::pow(c, 1.0 / 2.4) - 0.055;
+            mx = std::max(mx, std::abs(e * 255.0 - a[fmt == 15 && k != 3 ? i - k + 2 - k : i]));
+        }
+        printf("frame %d: largest difference %.2f steps\n", f, mx);
+        bad += !(mx <= 1.0);
+    }
+    return bad ? 3 : 0;
+}
+
+// an argument or environment value (ANSI) as the runtime's paths
+static std::wstring wide(const char* s) {
+    std::wstring w(strlen(s), L'\0');
+    w.resize(size_t(MultiByteToWideChar(CP_ACP, 0, s, int(strlen(s)), w.data(), int(w.size()))));
+    return w;
 }
 
 // --check <nvngx_dlss.dll>: a context of each preset (K, L, M) created and destroyed on the AMD adapter, as the kit's
@@ -459,7 +632,7 @@ static int check_dll(const char* path) {
         h.init();
         OsrApi api{};
         if (OsrGetApi(OSR_ABI_VERSION, &api) != OSR_OK) throw std::runtime_error("OsrGetApi");
-        const std::wstring dll(path, path + strlen(path));
+        const std::wstring dll = wide(path);
         std::wstring cache_env, data_env;
         int bad = 0;
         for (const char* p : {"K", "L", "M"}) {
@@ -471,8 +644,8 @@ static int check_dll(const char* path) {
             ci.d3d12_device = h.dev;
             ci.max_render_width = 1280, ci.max_render_height = 720, ci.output_width = 1920, ci.output_height = 1080;
             ci.dlss_path = dll.c_str();
-            if (const char* ce = getenv("OSR_CACHE")) cache_env.assign(ce, ce + strlen(ce)), ci.cache_dir = cache_env.c_str();
-            if (const char* de = getenv("OSR_DATA")) data_env.assign(de, de + strlen(de)), ci.data_dir = data_env.c_str();
+            if (const char* ce = getenv("OSR_CACHE")) cache_env = wide(ce), ci.cache_dir = cache_env.c_str();
+            if (const char* de = getenv("OSR_DATA")) data_env = wide(de), ci.data_dir = data_env.c_str();
             void* ctx = nullptr;
             if (api.Create(&ci, &ctx) == OSR_OK) {
                 OsrInfo inf{};
@@ -484,7 +657,7 @@ static int check_dll(const char* path) {
                 char e[512];
                 api.GetLastError(e, sizeof e);
                 printf("preset %s: refused: %s\n", p, e);
-                ++bad;
+                bad += !strstr(e, "preset K only");   // the RX 6000 set runs K alone: L / M refused by design
             }
         }
         h.debug_report();
@@ -495,10 +668,35 @@ static int check_dll(const char* path) {
     }
 }
 
+// --dropcheck: Dispatch in the command lists' vtable (slot 14) returns without recording for the first n calls
+static int g_drop = 0;
+static void(STDMETHODCALLTYPE* g_dispatch)(ID3D12GraphicsCommandList*, UINT, UINT, UINT) = nullptr;
+static void STDMETHODCALLTYPE drop_dispatch(ID3D12GraphicsCommandList* l, UINT x, UINT y, UINT z) {
+    if (g_drop > 0) return void((--g_drop, printf("dispatch %u x %u x %u dropped\n", x, y, z)));
+    g_dispatch(l, x, y, z);
+}
+static void drop_dispatches(ID3D12GraphicsCommandList* l, int n) {
+    auto** slot = &(*reinterpret_cast<decltype(g_dispatch)**>(l))[14];
+    DWORD old = 0;
+    if (!VirtualProtect(slot, sizeof *slot, PAGE_READWRITE, &old)) throw std::runtime_error("--dropcheck: VirtualProtect");
+    g_drop = n, g_dispatch = *slot, *slot = drop_dispatch;
+    VirtualProtect(slot, sizeof *slot, old, &old);
+}
+
 int main(int argc, char** argv) {
     if (argc >= 3 && !strcmp(argv[1], "--check")) return check_dll(argv[2]);
+    if (argc >= 8 && !strcmp(argv[1], "--fmtout")) return fmtv::out_check(argv[2], argv[3], atoi(argv[4]), atoi(argv[5]), atoi(argv[6]), fmtv::by_dxgi(atoi(argv[7])));
+    if (argc >= 2 && !strcmp(argv[1], "--fmthw")) {
+        try {
+            return hw_check();
+        } catch (const std::exception& e) {
+            fprintf(stderr, "error: %s\n", e.what());
+            return 1;
+        }
+    }
     if (argc >= 7 && !strcmp(argv[1], "--score"))
         return score(argv[2], argv[3], atoi(argv[4]), atoi(argv[5]), atoi(argv[6]), argc > 7 && !strcmp(argv[7], "mk"));
+    if (argc >= 8 && !strcmp(argv[1], "--srgbout")) return srgb_check(argv[2], argv[3], atoi(argv[4]), atoi(argv[5]), atoi(argv[6]), atoi(argv[7]));
     if (argc >= 6 && !strcmp(argv[1], "--gen")) {
         try {
             return gen_kit(argv[2], atoi(argv[3]), atoi(argv[4]), atoi(argv[5]));
@@ -517,15 +715,27 @@ int main(int argc, char** argv) {
         const int nf = atoi(argv[6]);
         int loop = 0;
         bool depthreg = false, mvhi = false, nodepth = false, ldr = false, ae = false, states = false, c11 = false, d32 = false, c9e5 = false, c9e5ref = false;
-        bool srgb = false, srgbref = false, recreate = false, mv16 = false, mv64 = false, badout = false, failok = false;
-        int ofmt = 0, cfmt = 0, failed = 0;
+        bool srgb = false, srgbref = false, recreate = false, mv16 = false, mv64 = false, badout = false, failok = false, ouav = false, otypeless = false, inplace = false;
+        int fc = 0, fd = 0, fm = 0, fe = 0, fo = 0;
+        bool fref = false;
+        float mvn = 0;
+        int ofmt = 0, cfmt = 0, dfmt = DXGI_FORMAT_D32_FLOAT, failed = 0;
         uint32_t pad = 0, mxw = 0, mxh = 0, dw = 0, dh = 0;
         bool drs = false;
         int span_a = -1, span_b = -1, warm = 0, poison = -1, cycle = 0;
+        uint16_t spark = 0;
         int cycles = 0;
+        int drop = 0;   // --dropcheck
+        std::set<int> odd, resets{0}, skips;   // --discard / --unhooked / --unhookedlate; --reset
+        Host::How odd_how = Host::Run;
+        int late = 0;
+        const char* sdk = nullptr;
+        bool tight = false;
         int sus_w = 0, sus_n = 0;   // --sustain W N: W warm-up frames, then N timed ones, the GPU never idle (3 frames per list, 2 lists in flight)
         bool nobs = false;          // frame() records into the list the caller set up (no begin / submit)
         uint32_t ww = 0, wh = 0, ovw = 0, ovh = 0, preset2 = 0;
+        int efmt = 0;
+        bool expodrop = false;
         float ramp = 0;   // --exporamp R: exposure texture 1 + R * frame (same colour: an eye adaptation)
         uint32_t preset = OSR_PRESET_K;
         for (int i = 10; i < argc; ++i) {
@@ -538,12 +748,15 @@ int main(int argc, char** argv) {
             else if (!strcmp(argv[i], "--ldr")) ldr = true;       // colour c / (1 + c) per channel (f16), flag IsHDR off
             else if (!strcmp(argv[i], "--ae")) ae = true;         // AutoExposure, no exposure texture
             else if (!strcmp(argv[i], "--exporamp") && i + 1 < argc) ramp = float(atof(argv[++i]));
+            else if (!strcmp(argv[i], "--efmt") && i + 1 < argc) efmt = atoi(argv[++i]);
+            else if (!strcmp(argv[i], "--expodrop")) expodrop = true;
             else if (!strcmp(argv[i], "--pad") && i + 1 < argc) pad = atoi(argv[++i]);
             else if (!strcmp(argv[i], "--maxr") && i + 2 < argc) mxw = atoi(argv[i + 1]), mxh = atoi(argv[i + 2]), i += 2;
             else if (!strcmp(argv[i], "--states")) states = true;
             else if (!strcmp(argv[i], "--recreate")) recreate = true;
             else if (!strcmp(argv[i], "--preset2") && i + 1 < argc) ++i, recreate = true, preset2 = argv[i][0] == 'L' ? OSR_PRESET_L : argv[i][0] == 'M' ? OSR_PRESET_M : OSR_PRESET_K;
             else if (!strcmp(argv[i], "--poison") && i + 1 < argc) poison = atoi(argv[++i]);
+            else if (!strcmp(argv[i], "--spark") && i + 1 < argc) spark = uint16_t(strtoul(argv[++i], nullptr, 16));
             else if (!strcmp(argv[i], "--cycle") && i + 1 < argc) cycle = atoi(argv[++i]);
             else if (!strcmp(argv[i], "--cycles") && i + 1 < argc) cycles = atoi(argv[++i]);
             else if (!strcmp(argv[i], "--span") && i + 2 < argc) span_a = atoi(argv[i + 1]), span_b = atoi(argv[i + 2]), i += 2;
@@ -560,8 +773,27 @@ int main(int argc, char** argv) {
             else if (!strcmp(argv[i], "--mv64")) mv64 = mv16 = true;
             else if (!strcmp(argv[i], "--badout")) badout = true;
             else if (!strcmp(argv[i], "--ofmt") && i + 1 < argc) ofmt = atoi(argv[++i]);
+            else if (!strcmp(argv[i], "--ouav")) ouav = true;           // the --ofmt 13 texture takes a UAV (RE Engine)
+            else if (!strcmp(argv[i], "--otypeless")) otypeless = true;
+            else if (!strcmp(argv[i], "--inplace")) inplace = true;
             else if (!strcmp(argv[i], "--cfmt") && i + 1 < argc) cfmt = atoi(argv[++i]);
+            else if (!strcmp(argv[i], "--dfmt") && i + 1 < argc) dfmt = atoi(argv[++i]), d32 = true;
             else if (!strcmp(argv[i], "--failok")) failok = true;
+            else if (!strcmp(argv[i], "--fc") && i + 1 < argc) fc = atoi(argv[++i]);
+            else if (!strcmp(argv[i], "--fd") && i + 1 < argc) fd = atoi(argv[++i]);
+            else if (!strcmp(argv[i], "--fm") && i + 1 < argc) fm = atoi(argv[++i]);
+            else if (!strcmp(argv[i], "--fe") && i + 1 < argc) fe = atoi(argv[++i]);
+            else if (!strcmp(argv[i], "--fo") && i + 1 < argc) fo = atoi(argv[++i]);
+            else if (!strcmp(argv[i], "--fref")) fref = true;
+            else if (!strcmp(argv[i], "--mvn") && i + 1 < argc) mvn = float(atof(argv[++i]));
+            else if (!strcmp(argv[i], "--dropcheck") && i + 1 < argc) drop = atoi(argv[++i]);
+            else if (!strcmp(argv[i], "--discard") && i + 1 < argc) odd_how = Host::Discard, odd.insert(atoi(argv[++i]));
+            else if (!strcmp(argv[i], "--unhooked") && i + 1 < argc) odd_how = Host::Unhooked, odd.insert(atoi(argv[++i]));
+            else if (!strcmp(argv[i], "--unhookedlate") && i + 1 < argc) odd_how = Host::UnhookedLate, odd.insert(atoi(argv[++i]));
+            else if (!strcmp(argv[i], "--late") && i + 1 < argc) late = atoi(argv[++i]);
+            else if (!strcmp(argv[i], "--skip") && i + 1 < argc) skips.insert(atoi(argv[++i]));
+            else if (!strcmp(argv[i], "--reset") && i + 1 < argc) resets.insert(atoi(argv[++i]));
+            else if ((!strcmp(argv[i], "--tight") || !strcmp(argv[i], "--tightref")) && i + 1 < argc) tight = !argv[i][7], sdk = argv[++i];
         }
         std::vector<float> jit;
         {
@@ -570,10 +802,14 @@ int main(int argc, char** argv) {
             while (jf >> a >> b) jit.push_back(a), jit.push_back(b);
         }
         if (int(jit.size()) < 2 * nf) throw std::runtime_error("jitter file has fewer frames");
-        std::wstring dll(argv[8], argv[8] + strlen(argv[8]));
+        std::wstring dll = wide(argv[8]);
 
         Host h;
+        h.sdk = sdk;
+        h.late = late;
+        if (tight) h.tight = D3D12_RESOURCE_FLAGS(0x400);   // D3D12_RESOURCE_FLAG_USE_TIGHT_ALIGNMENT
         h.init();
+        if (drop) drop_dispatches(h.cl, drop);
         OsrApi api{};
         if (OsrGetApi(OSR_ABI_VERSION, &api) != OSR_OK) throw std::runtime_error("OsrGetApi");
         OsrCreateInfo ci{};
@@ -585,8 +821,8 @@ int main(int argc, char** argv) {
         ci.max_render_width = mxw ? mxw : rw, ci.max_render_height = mxh ? mxh : rh, ci.output_width = ow, ci.output_height = oh;
         ci.dlss_path = dll.c_str();
         std::wstring cache_env, data_env;
-        if (const char* ce = getenv("OSR_CACHE")) cache_env.assign(ce, ce + strlen(ce)), ci.cache_dir = cache_env.c_str();   // tests: an ELF cache of their own
-        if (const char* de = getenv("OSR_DATA")) data_env.assign(de, de + strlen(de)), ci.data_dir = data_env.c_str();   // tests: another kernel set
+        if (const char* ce = getenv("OSR_CACHE")) cache_env = wide(ce), ci.cache_dir = cache_env.c_str();   // tests: an ELF cache of their own
+        if (const char* de = getenv("OSR_DATA")) data_env = wide(de), ci.data_dir = data_env.c_str();   // tests: another kernel set
         void* ctx = nullptr;
         auto create = [&] {
             auto t0 = GetTickCount64();
@@ -602,21 +838,37 @@ int main(int argc, char** argv) {
         const auto SRV = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         const auto IST = states ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE : SRV;
         const auto DIST = states && d32 ? D3D12_RESOURCE_STATE_DEPTH_READ : IST;
-        const auto OST = states || ofmt == 13 ? D3D12_RESOURCE_STATE_COMMON : D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-        const uint32_t pw = rw + pad, ph = rh + pad, cb = c11 || c9e5 || srgb ? 4 : 8;
-        ID3D12Resource* color = h.tex(pw, ph, cfmt ? DXGI_FORMAT(cfmt) : c11 ? DXGI_FORMAT_R11G11B10_FLOAT : c9e5 ? DXGI_FORMAT_R9G9B9E5_SHAREDEXP : srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R16G16B16A16_FLOAT, IST,
-                                      srgb ? D3D12_RESOURCE_FLAG_NONE : D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-        ID3D12Resource* depth = d32 ? h.tex(pw, ph, DXGI_FORMAT_D32_FLOAT, DIST, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) : h.tex(pw, ph, DXGI_FORMAT_R32_FLOAT, IST);
-        const DXGI_FORMAT mvf = mv64 ? DXGI_FORMAT_R16G16B16A16_FLOAT : mvhi && !mv16 ? DXGI_FORMAT_R32G32_FLOAT : DXGI_FORMAT_R16G16_FLOAT;
-        const uint32_t mvb = mvf == DXGI_FORMAT_R16G16_FLOAT ? 4 : 8;
-        ID3D12Resource* mv = mvhi ? h.tex(ow + pad, oh + pad, mvf, IST) : h.tex(pw, ph, mvf, IST);
-        ID3D12Resource* expo = h.tex(1, 1, DXGI_FORMAT_R32_FLOAT, SRV);
-        const DXGI_FORMAT ofm = ofmt == 1 ? DXGI_FORMAT_R8G8B8A8_UNORM : ofmt == 2 ? DXGI_FORMAT_B8G8R8A8_UNORM : ofmt == 3 ? DXGI_FORMAT_R10G10B10A2_UNORM
+        // --fc / --fd / --fm / --fe / --fo: bytes a texel, and the kit's texels (`base`) stored in the format
+        auto fbytes = [&](int f, uint32_t b) { return f && !fref ? uint32_t(fmtv::by_dxgi(f).bytes) : b; };
+        auto stored = [&](std::vector<uint8_t> d, const char* base, int f) { return f ? fmtv::convert(d, fmtv::Codec(base), fmtv::by_dxgi(f), fref) : d; };
+        bool fo_uav = false;
+        if (fo) {
+            D3D12_FEATURE_DATA_FORMAT_SUPPORT fs{DXGI_FORMAT(fo)};
+            check(h.dev->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &fs, sizeof fs), "output format");
+            fo_uav = fs.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE, ofmt = fo_uav ? 12 : 13;
+            printf("output format %d: UAV %d\n", fo, fo_uav);
+        }
+        const auto OST = inplace ? IST : states || (ofmt >= 13 && !ouav) ? D3D12_RESOURCE_STATE_COMMON : D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        const uint32_t pw = rw + pad, ph = rh + pad, cb = fbytes(fc, c11 || c9e5 || srgb ? 4 : 8), db = fbytes(fd, 4), eb = fbytes(fe, 4);
+        ID3D12Resource* color = h.tex(pw, ph, fc && !fref ? DXGI_FORMAT(fc) : cfmt ? DXGI_FORMAT(cfmt) : c11 ? DXGI_FORMAT_R11G11B10_FLOAT : c9e5 ? DXGI_FORMAT_R9G9B9E5_SHAREDEXP : srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R16G16B16A16_FLOAT, IST,
+                                      srgb || (fc && !fref) ? D3D12_RESOURCE_FLAG_NONE : D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        const bool fds = fd == 40 || fd == 45 || fd == 55;
+        ID3D12Resource* depth = fd && !fref ? h.tex(pw, ph, DXGI_FORMAT(fd), DIST, fds ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_NONE) : d32 ? h.tex(pw, ph, DXGI_FORMAT(dfmt), DIST, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) : h.tex(pw, ph, DXGI_FORMAT_R32_FLOAT, IST);
+        const DXGI_FORMAT mvf = fm ? (fref ? DXGI_FORMAT_R32G32_FLOAT : DXGI_FORMAT(fm)) : mv64 ? DXGI_FORMAT_R16G16B16A16_FLOAT : mvhi && !mv16 ? DXGI_FORMAT_R32G32_FLOAT : DXGI_FORMAT_R16G16_FLOAT;
+        const uint32_t mvb = fm ? fbytes(fm, 8) : mvf == DXGI_FORMAT_R16G16_FLOAT ? 4 : 8;
+        ID3D12Resource* mv = mvhi ? h.tex(ow + pad, oh + pad, mvf, IST) : h.tex(pw, ph, mvf, IST, fm && !fref ? D3D12_RESOURCE_FLAG_NONE : D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        ID3D12Resource* expo = h.tex(efmt ? 2 : 1, 1, efmt ? DXGI_FORMAT(efmt) : fe && !fref ? DXGI_FORMAT(fe) : DXGI_FORMAT_R32_FLOAT, SRV, fe && !fref ? D3D12_RESOURCE_FLAG_NONE : D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        const DXGI_FORMAT ofm = fo ? DXGI_FORMAT(fo) : ofmt == 1 ? DXGI_FORMAT_R8G8B8A8_UNORM : ofmt == 2 ? DXGI_FORMAT_B8G8R8A8_UNORM : ofmt == 3 ? DXGI_FORMAT_R10G10B10A2_UNORM
                               : ofmt == 10 ? DXGI_FORMAT_R11G11B10_FLOAT : ofmt == 11 ? DXGI_FORMAT_R32G32B32A32_FLOAT
-                              : ofmt == 13 ? DXGI_FORMAT_R9G9B9E5_SHAREDEXP : DXGI_FORMAT_R16G16B16A16_FLOAT;
-        const uint32_t obpp = ofmt == 11 ? 16 : ofmt ? 4 : 8;
-        ID3D12Resource* out = h.tex(ow + pad, oh + pad, ofm, OST, ofmt == 13 ? D3D12_RESOURCE_FLAG_NONE : D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-        const uint64_t cp = (uint64_t(pw) * cb + 255) & ~255ull, dp = (uint64_t(pw) * 4 + 255) & ~255ull;
+                              : ofmt == 13 ? DXGI_FORMAT_R9G9B9E5_SHAREDEXP : ofmt == 14 ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
+                              : ofmt == 15 ? DXGI_FORMAT_B8G8R8A8_UNORM_SRGB : DXGI_FORMAT_R16G16B16A16_FLOAT;
+        const uint32_t obpp = fo ? uint32_t(fmtv::by_dxgi(fo).bytes) : ofmt == 11 ? 16 : ofmt ? 4 : 8;
+        const DXGI_FORMAT otf = !otypeless ? ofm : ofmt == 1 ? DXGI_FORMAT_R8G8B8A8_TYPELESS : ofmt == 2 ? DXGI_FORMAT_B8G8R8A8_TYPELESS
+                              : ofmt == 3 ? DXGI_FORMAT_R10G10B10A2_TYPELESS : ofmt == 11 ? DXGI_FORMAT_R32G32B32A32_TYPELESS
+                              : ofmt == 0 ? DXGI_FORMAT_R16G16B16A16_TYPELESS : ofm;
+        ID3D12Resource* out = h.tex(ow + pad, oh + pad, otf, OST, ofmt >= 13 && !ouav ? D3D12_RESOURCE_FLAG_NONE : D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        if (inplace) out = color;
+        const uint64_t cp = (uint64_t(pw) * cb + 255) & ~255ull, dp = (uint64_t(pw) * db + 255) & ~255ull;
         const uint64_t o_c = 0, o_d = o_c + cp * ph, o_m = (o_d + dp * ph + 511) & ~511ull,
                        o_e = (o_m + (mvhi ? ((uint64_t(ow + pad) * 8 + 255) & ~255ull) * (oh + pad) : ((uint64_t(pw) * mvb + 255) & ~255ull) * ph) + 511) & ~511ull;
         ID3D12Resource* up = h.buf(o_e + 512, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
@@ -696,6 +948,15 @@ int main(int argc, char** argv) {
                         for (uint32_t x = x0; x < std::min(x0 + 16, rw); ++x)
                             for (uint32_t k = 0; k + vb <= bpp; k += vb) if (vb != 2 || bpp != 8 || k < 6) memcpy(d.data() + (size_t(y) * rw + x) * bpp + k, v, vb);
                 };
+                // --spark HHHH: 300 single texels a frame, elsewhere each frame, set to that f16 value (7C00 inf, 7E00 NaN)
+                if (spark && !srgb && !srgbref) {
+                    uint32_t s = 2654435769u * uint32_t(f + 1);
+                    for (int k = 0; k < 300; ++k) {
+                        s = s * 1664525u + 1013904223u;
+                        const size_t at = (size_t(8 + (s >> 8) % (rh - 16)) * rw + 8 + (s >> 4) % (rw - 16)) * 8;
+                        for (int c = 0; c < 3; ++c) memcpy(col.data() + at + 2 * c, &spark, 2);
+                    }
+                }
                 if (f == poison && !srgb && !srgbref) {
                     const uint16_t hv[4] = {0x7E00, 0x7C00, 0xFC00, 0x7BFF};
                     for (int k = 0; k < 4; ++k) blk(col, 8, 200 * (k + 1) % rw, 100 * (k + 1) % rh, &hv[k], 2);
@@ -727,10 +988,10 @@ int main(int argc, char** argv) {
                     }
                     col.swap(o);
                 }
-                upload_tex(h, up, o_c, color, padded(sh(col, cb), rw, rh, cb, pad), pw, ph, cb, IST);
+                upload_tex(h, up, o_c, color, padded(sh(stored(col, "r16g16b16a16f", fc), cb), rw, rh, cb, pad), pw, ph, cb, IST);
                 std::vector<uint8_t> dep = read_file(kit + "/depth/" + n);
                 if (f == poison) { const uint32_t nan = 0x7FC00000u; blk(dep, 4, 300 % rw, 500 % rh, &nan, 4); }
-                upload_tex(h, up, o_d, depth, padded(sh(dep, 4), rw, rh, 4, pad), pw, ph, 4, DIST);
+                upload_tex(h, up, o_d, depth, padded(sh(stored(dep, "r32f", fd), db), rw, rh, db, pad), pw, ph, db, DIST);
                 if (mvhi) {
                     const uint32_t mb = mv16 ? 4 : 8;
                     std::vector<uint8_t> m = read_file(kit + "/motion_vectors/" + n), o(size_t(ow) * oh * mb);
@@ -754,21 +1015,42 @@ int main(int argc, char** argv) {
                     if (back)   // played backwards: the vectors turned around (approximately)
                         for (size_t i = 1; i < mvd.size(); i += 2) mvd[i] ^= 0x80;
                     if (f == poison) { const uint16_t nan = 0x7E00; blk(mvd, 4, 700 % rw, 600 % rh, &nan, 2); }
-                    upload_tex(h, up, o_m, mv, padded(wide(sh(mvd, 4, true)), rw, rh, mvb, pad), pw, ph, mvb, IST);
+                    if (mvn != 0)
+                        for (size_t i = 0; i < mvd.size(); i += 2) {
+                            uint16_t v;
+                            memcpy(&v, &mvd[i], 2), v = fmtv::to_half(fmtv::from_half(v) / mvn), memcpy(&mvd[i], &v, 2);
+                        }
+                    upload_tex(h, up, o_m, mv, padded(wide(fm ? stored(fmtv::convert(sh(mvd, 4, true), fmtv::Codec("r16g16f"), fmtv::Codec("r32g32f"), false), "r32g32f", fm) : sh(mvd, 4, true)), rw, rh, mvb, pad), pw, ph, mvb, IST);
                 }
                 std::vector<uint8_t> ex = read_file(kit + "/exposure/" + n);
                 if (ramp != 0) { float v; memcpy(&v, ex.data(), 4); v *= 1.0f + ramp * float(f); memcpy(ex.data(), &v, 4); }
-                upload_tex(h, up, o_e, expo, ex, 1, 1, 4, SRV);
+                if (efmt) {   // (junk, value): the value in red, junk in the other channels
+                    float v;
+                    memcpy(&v, ex.data(), 4);
+                    const uint32_t eb2 = efmt == 2 ? 16 : efmt == 10 || efmt == 16 ? 8 : efmt == 34 ? 4 : 2, cb1 = efmt == 2 || efmt == 16 ? 4 : 2;
+                    ex.assign(2 * eb2, 0x3A);
+                    const uint16_t hv = efmt == 56 ? uint16_t(std::nearbyint(std::min(v, 1.0f) * 65535.0f)) : DirectX_f2h(v);
+                    memcpy(ex.data() + eb2, cb1 == 4 ? static_cast<const void*>(&v) : &hv, cb1);
+                    upload_tex(h, up, o_e, expo, ex, 2, 1, eb2, SRV);
+                } else upload_tex(h, up, o_e, expo, stored(ex, "r32f", fe), 1, 1, eb, SRV);
             }
             OsrFrame fr{};
             fr.size = sizeof fr;
-            fr.flags = f == 0 && load ? OSR_FRAME_RESET : 0;
+            fr.flags = resets.count(f) && load ? OSR_FRAME_RESET : 0;
             fr.render_width = fw, fr.render_height = fh;
             fr.jitter_x = jit[2 * f], fr.jitter_y = jit[2 * f + 1];
+            fr.mv_scale_x = fr.mv_scale_y = mvn;
             fr.color = {color, uint32_t(IST), pad, pad}, fr.depth = {nodepth ? nullptr : depth, uint32_t(DIST), pad, pad};
             fr.motion = {mv, uint32_t(IST), pad, pad};
-            fr.exposure = {ae ? nullptr : expo, uint32_t(SRV)};
+            fr.exposure = {ae || (expodrop && f % 5 / 2 == 1) ? nullptr : expo, uint32_t(SRV), efmt ? 1u : 0u, 0};
             fr.output = {out, uint32_t(OST), pad + (badout ? 1u : 0u), pad};
+            ID3D12QueryHeap* open = nullptr;
+            if (skips.count(f)) {
+                D3D12_QUERY_HEAP_DESC qd{D3D12_QUERY_HEAP_TYPE_OCCLUSION, 1};
+                check(h.dev->CreateQueryHeap(&qd, IID_PPV_ARGS(&open)), "query heap");
+                h.cl->BeginQuery(open, D3D12_QUERY_TYPE_OCCLUSION, 0);
+                printf("frame %d inside an open query\n", f), dump = false;
+            }
             if (api.Evaluate(ctx, &fr, h.cl) != OSR_OK) {
                 char e[512];
                 api.GetLastError(e, sizeof e);
@@ -776,18 +1058,22 @@ int main(int argc, char** argv) {
                 printf("frame %d refused: %s\n", f, e);
                 ++failed, dump = false;
             }
+            if (open) h.cl->EndQuery(open, D3D12_QUERY_TYPE_OCCLUSION, 0);
+            const Host::How how = odd.count(f) ? odd_how : Host::Run;
+            if (how != Host::Run) printf("frame %d %s\n", f, how == Host::Discard ? "reset without being executed" : "executed behind the hook"), dump = false;
             if (dump) {
                 D3D12_RESOURCE_BARRIER b = tr(out, OST, D3D12_RESOURCE_STATE_COPY_SOURCE);
                 h.cl->ResourceBarrier(1, &b);
                 D3D12_TEXTURE_COPY_LOCATION to{rb, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}};
-                to.PlacedFootprint = {0, {ofm, ow, oh, 1, opitch}};
+                to.PlacedFootprint = {0, {otf, ow, oh, 1, opitch}};
                 D3D12_TEXTURE_COPY_LOCATION from{out, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}};
                 D3D12_BOX box{pad, pad, 0, pad + ow, pad + oh, 1};
                 h.cl->CopyTextureRegion(&to, 0, 0, 0, &from, &box);
                 std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
                 h.cl->ResourceBarrier(1, &b);
             }
-            if (!nobs) h.submit();
+            if (!nobs) h.submit(how);
+            if (open) open->Release();   // the submit waited
             if (dump) {
                 uint8_t* m = nullptr;
                 check(rb->Map(0, nullptr, reinterpret_cast<void**>(&m)), "map rb");

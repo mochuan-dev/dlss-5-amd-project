@@ -54,6 +54,10 @@ void head_m_px(float cf[17], uint pix, RrlFrame F) {
     RU32(F.hid_cur).v[pix] = r.w;
 }
 
+#ifdef HEAD12   // Aniso, Mvec and Ajab as one 12-byte record at F.aniso: a^2 | b^2, z | mvec x y, mvec z | ajab x y z
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer RHU3 { uvec3 v[]; };
+uvec3 rec12(uvec4 r, uint an1) { return uvec3(r.x, an1 | (r.z << 16), (r.z >> 16) | (r.y << 8)); }
+#endif
 #ifdef HEADM
 #ifndef HMX_K
 #define HMX_K 0
@@ -147,6 +151,22 @@ void hm_px(int wx, int wy, HM_U) {
     uint a0, a1;
     const uvec4 r0 = head_m_v(c0, prev0, F.k_scale, F.k_tanh, a0);
     const uvec4 r1 = head_m_v(c1, prev1, F.k_scale, F.k_tanh, a1);
+#ifdef HEAD12
+    const uvec3 q0 = rec12(r0, a0), q1 = rec12(r1, a1);
+    if (even) {
+        const uint o = 3u * (pix >> 1);
+        RHU2 A = RHU2(F.aniso);
+        A.v[o] = q0.xy, A.v[o + 1u] = uvec2(q0.z, q1.x), A.v[o + 2u] = q1.yz;
+        RHU2(F.hid_cur).v[pix >> 1] = uvec2(r0.w, r1.w);
+    } else {
+        RHU3(F.aniso).v[pix] = q0;
+        RU32(F.hid_cur).v[pix] = r0.w;
+        if (has1) {
+            RHU3(F.aniso).v[pix + 1u] = q1;
+            RU32(F.hid_cur).v[pix + 1u] = r1.w;
+        }
+    }
+#else
     if (even) {   // even width: both pixels inside, one 16-byte / 8-byte access per surface
         RU32x4(F.aniso).v[pix >> 1] = uvec4(r0.x, a0, r1.x, a1);
         RHU2(F.ajab).v[pix >> 1] = uvec2(r0.y, r1.y);
@@ -164,6 +184,7 @@ void hm_px(int wx, int wy, HM_U) {
             RU32(F.hid_cur).v[pix + 1u] = r1.w;
         }
     }
+#endif
 }
 #ifdef RRL_H8   // RDNA3 (NW = 1): one window, the up tiles read in row order
 void head_xf1(int wx, int wy, MC x0[4]) {
@@ -171,7 +192,7 @@ void head_xf1(int wx, int wy, MC x0[4]) {
     hm_b(x0, b0);
     float f0[40];
     MC ub[5];   // the bias tiles at once (each is 8 separate 4-byte loads on RDNA3)
-    [[unroll]] for (int tt = 0; tt < 5; ++tt) coopMatLoad(ub[tt], RF32(p.wb8 + uint64_t(HU_B)).v, 16 * tt, 0, CM);
+    [[unroll]] for (int tt = 0; tt < 5; ++tt) GLD(ub[tt], RF32(p.wb8 + uint64_t(HU_B)), 16 * tt, 0, CM);
     subgroupMemoryBarrierBuffer();
     [[unroll]] for (int tt = 0; tt < 5; ++tt) {
         MC u = ub[tt];
@@ -193,7 +214,7 @@ void head_xf(int wx, int wy, MC x0[4], MC x1[4]) {
     hm_b(x1, b1);
     MC u0[5], u1[5];
     [[unroll]] for (int tt = 0; tt < 5; ++tt) {
-        coopMatLoad(u0[tt], RF32(p.wb8 + uint64_t(HU_B)).v, 16 * tt, 0, CM);
+        GLD(u0[tt], RF32(p.wb8 + uint64_t(HU_B)), 16 * tt, 0, CM);
         u1[tt] = u0[tt];
         [[unroll]] for (int c = 0; c < 2; ++c) {
             MAA a0, a1;
