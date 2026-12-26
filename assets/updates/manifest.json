@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated": "2026-12-25",
+  "generated": "2026-12-26",
   "launcher": {
     "stable": {
       "version": "2.3.7",
@@ -22,10 +22,10 @@
     }
   },
   "optipatcher": {
-    "version": "v0.42-rolling",
-    "updated": "2026-12-25",
-    "url": "https://github.com/optiscaler/OptiPatcher/releases/download/rolling/OptiPatcher.asi",
-    "sha256": "a3771eb758327838d766ed293e39380178091e4d5a9a57a3505fe9ca33450082",
+    "version": "v0.45",
+    "updated": "2026-12-26",
+    "url": "https://github.com/optiscaler/OptiPatcher/releases/download/v0.45/OptiPatcher_v0.45.asi",
+    "sha256": "55ff83c1f9c22aa2f57ac55d140edbdab7ddd506fa46d988861077407034fc04",
     "minLauncherVersion": "2.1.1-alpha4"
   },
   "launcherOverrides": {
@@ -69,21 +69,21 @@
     "minLauncherVersion": "2.3.1-alpha1"
   },
   "openrr": {
-    "version": "2.0.4",
+    "version": "2.0.6",
     "layoutSchema": 2,
-    "updated": "2026-12-25",
-    "url": "https://github.com/TheAutomatic/OtterRR/releases/download/v2.0.4/OtterRR-v2.0.4.zip",
-    "sha256": "850894d9a3762bbe45934505afa86405751ee9864ac37b2cd8e0a4c8d4344677",
-    "releaseUrl": "https://github.com/TheAutomatic/OtterRR/releases/tag/v2.0.4",
+    "updated": "2026-12-26",
+    "url": "https://github.com/TheAutomatic/OtterRR/releases/download/v2.0.6/OtterRR-v2.0.6.zip",
+    "sha256": "b42d83bbe9621f31c396575fea887e9d0ded0ba7a9b5efced706ae391b3e9512",
+    "releaseUrl": "https://github.com/TheAutomatic/OtterRR/releases/tag/v2.0.6",
     "minLauncherVersion": "2.3.1-alpha1"
   },
   "opensr": {
-    "version": "0.1.5m1",
+    "version": "0.1.5m2",
     "layoutSchema": 1,
-    "updated": "2026-12-25",
-    "url": "https://github.com/TheAutomatic/OpenSR/releases/download/v0.1.5m1/OpenSR-v0.1.5m1-OptiScaler.zip",
-    "sha256": "25776004a654312df2389e95a410f5c3cf35363c57da156c687a7c7132dba1a2",
-    "releaseUrl": "https://github.com/TheAutomatic/OpenSR/releases/tag/v0.1.5m1",
+    "updated": "2026-12-26",
+    "url": "https://github.com/mochuan-dev/dlss-5-amd-project/releases/download/v2.3.7-rdna3-test/OpenSR-v0.1.5m2-linux1-OptiScaler.zip",
+    "sha256": "ecf08c2b0d28292bb8cd0a4e2a1b0757f25b809d87c26ac7f1b620e5f6710ace",
+    "releaseUrl": "https://github.com/TheAutomatic/OpenSR/releases/tag/v0.1.5m2",
     "minLauncherVersion": "2.1.1-alpha6"
   },
   "cameraFilters": {
@@ -115,10 +115,10 @@
   },
   "components": {
     "dlssnr": "0.1.1sp10",
-    "openrr": "2.0.4",
-    "opensr": "0.1.5m1",
+    "openrr": "2.0.6",
+    "opensr": "0.1.5m2",
     "cameraFilters": "4.1.2",
-    "optiscaler": "v10.0.0-pre1_20261225_586c83c8",
+    "optiscaler": "v10.0.1-pre1_20261226_7c163702",
     "rtxRemixMc": "0.1.1-amd.4",
     "redrt": "0.2.0"
   }

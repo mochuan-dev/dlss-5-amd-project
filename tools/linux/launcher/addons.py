@@ -399,18 +399,22 @@ def patch_optiscaler_ini(
         wanted[("Upscalers", "Dx12Upscaler")] = "OpenSR"
     if want_nr:
         wanted[("Menu", "FGShortcutKey")] = "-1"
-    # AmdSpoofing.asi owns the OS-level identity (SetupAPI / D3DKMT / User32 / driver registry values); keep
-    # OptiScaler's Registry/User32/D3DFeatureLevel spoof off so the two hook chains never overlap.
-    spoof_vals = {"Registry": "false", "User32": "false", "D3DFeatureLevel": "false"}
-    if want_openrr:
-        is_full = openrr_spoof == "full"
-        spoof_vals.update({
-            "Dxgi": "true" if is_full else "auto",
-            "Vulkan": "true" if is_full else ("auto" if vulkan_auto else "true"),
-            "VulkanExtensionSpoofing": "true",
-        })
-    elif prior_openrr:
-        spoof_vals.update({"Dxgi": "auto", "Vulkan": "auto", "VulkanExtensionSpoofing": "auto"})
+    # Validated Linux policy: AmdSpoofing.asi owns the OS-level identity (SetupAPI / D3DKMT / User32 /
+    # driver registry values) and OptiScaler only spoofs DXGI so games expose DLSS. Vulkan /
+    # VulkanExtensionSpoofing break DLSSNR's RDNA detection, and DxgiFactoryWrapping / StreamlineSpoofing /
+    # SpoofHAGS are unnecessary for DX12/vkd3d games (they broke high RT presets); keep them off.
+    spoof_vals = {
+        "Dxgi": "true",
+        "DxgiFactoryWrapping": "false",
+        "Vulkan": "false",
+        "VulkanExtensionSpoofing": "false",
+        "StreamlineSpoofing": "false",
+        "SpoofHAGS": "false",
+        "Registry": "false",
+        "User32": "false",
+        "D3DFeatureLevel": "false",
+        "UEIntelAtomics": "false",
+    }
     for key, val in spoof_vals.items():
         wanted[("Spoofing", key)] = val
 
@@ -467,7 +471,11 @@ def patch_optiscaler_ini(
     if spoof_vals:
         missing_spoof = [
             (key, spoof_vals[key])
-            for key in ("Dxgi", "Vulkan", "VulkanExtensionSpoofing", "Registry", "User32", "D3DFeatureLevel")
+            for key in (
+                "Dxgi", "DxgiFactoryWrapping", "Vulkan", "VulkanExtensionSpoofing",
+                "StreamlineSpoofing", "SpoofHAGS", "Registry", "User32",
+                "D3DFeatureLevel", "UEIntelAtomics",
+            )
             if key in spoof_vals and ("spoofing", key.casefold()) not in seen
         ]
         _ensure_ini_keys(lines, "Spoofing", missing_spoof)
@@ -943,6 +951,7 @@ def apply_optiscaler_addons(
         _install_amd_spoofing(pkg, game, new_entries, owned, owned_dirs, log)
 
         cjk_font_path: Optional[str] = None
+        exempt_exe = None
         if want_openrr:
             if not pkg.has_openrr:
                 log("err", "OtterRR is not bundled in this package (x86_64 only).")
@@ -1108,12 +1117,8 @@ def apply_optiscaler_addons(
 
             rr_logs = ("OtterRR.log", "OtterRR.dred", "OtterRR-crash.dmp", "openrr-amd.log", "openrr-amd.dred", "openrr-control.bin", "openrr-amd-crash.dmp") if orr_is_v2 else ("openrr-amd.log", "openrr-control.bin", "openrr-amd-crash.dmp")
             _record_logs(game, rr_logs, new_entries, owned)
-            exempt_exe = find_openrr_vulkan_auto_exempt_exe(game, root) if openrr_spoof == "auto" else None
             brand = "OtterRR" if orr_is_v2 else "OpenRR"
-            if exempt_exe:
-                log("out", "%s %s installed (spoof: auto; CheckQuirks Vulkan=auto exemption matched %s)." % (brand, orr_ver_label, exempt_exe))
-            else:
-                log("out", "%s %s installed (spoof: %s)." % (brand, orr_ver_label, "auto" if openrr_spoof == "auto" else "full"))
+            log("out", "%s %s installed (spoofing: DXGI + AmdSpoofing only)." % (brand, orr_ver_label))
         else:
             exempt_exe = None
 
@@ -1204,7 +1209,7 @@ def apply_optiscaler_addons(
                 openrr_spoof=openrr_spoof,
                 prior_openrr=False,
                 cjk_font_path=cjk_font_path,
-                vulkan_auto=bool(exempt_exe),
+                vulkan_auto=False,
                 want_opensr=want_opensr,
             )
         return 0

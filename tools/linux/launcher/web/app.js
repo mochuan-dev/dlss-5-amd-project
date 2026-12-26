@@ -801,8 +801,6 @@ function renderDetail() {
       const dColor = hasCached ? 'var(--success)' : g.hasNativeDlssd ? 'var(--muted)' : 'var(--warning)';
       const showDInput = !hasCached || f.showDlssd;
       dlssdRow = `
-        <div class="row">${icon('shield')}<div><div class="t">${esc(t('p_spoof'))}</div><div class="d">${esc(t('p_spoof_d'))}</div></div>
-          <div class="ctl"><button class="switch" role="switch" aria-checked="${f.openrrSpoof === 'full'}" data-act="openrr-spoof"><span class="lbl">${esc(f.openrrSpoof === 'full' ? t('on') : t('off'))}</span><span class="track"><span class="knob"></span></span></button></div></div>
         <div class="row ${showDInput ? 'stack' : ''}"><span style="color:${dColor}">${icon(dIcon, 'lg')}</span>
           <div><div class="t">${esc(dTitle)}</div><div class="d">${esc(dDesc)}</div></div>
           ${showDInput ? `<div class="full"><input class="input mono" id="dlssd" spellcheck="false" placeholder="${esc(t('dlssd_ph'))}" value="${esc(f.dlssd)}">

@@ -460,6 +460,51 @@ if missing:
 PY
         rm -rf -- "$stage/optiscaler/release"
         mv -- "$opti_stage" "$stage/optiscaler/release"
+        # Safe Linux spoofing defaults: only DXGI spoofing + AmdSpoofing.asi; Vulkan/VulkanExtension
+        # break DLSSNR's RDNA detection and the extra layers broke high RT presets on yysls/PBZ.
+        python3 - "$stage/optiscaler/release/OptiScaler.ini" <<'PY'
+import re, sys
+p = sys.argv[1]
+raw = open(p, "rb").read().decode("utf-8", errors="surrogateescape")
+nl = "\r\n" if "\r\n" in raw else "\n"
+lines = raw.split(nl)
+want = {
+    "Dxgi": "true",
+    "DxgiFactoryWrapping": "false",
+    "Vulkan": "false",
+    "VulkanExtensionSpoofing": "false",
+    "StreamlineSpoofing": "false",
+    "SpoofHAGS": "false",
+    "Registry": "false",
+    "User32": "false",
+    "D3DFeatureLevel": "false",
+    "UEIntelAtomics": "false",
+}
+sec = None
+seen = set()
+for i, line in enumerate(lines):
+    m = re.match(r"^\s*\[([^\]]+)\]", line.lstrip("\ufeff"))
+    if m:
+        sec = m.group(1).casefold()
+        continue
+    if sec == "spoofing":
+        e = re.match(r"^(\s*)([A-Za-z0-9_]+)(\s*)=", line)
+        if e and e.group(2) in want:
+            lines[i] = f"{e.group(1)}{e.group(2)}{e.group(3)}={want[e.group(2)]}"
+            seen.add(e.group(2))
+missing = [k for k in want if k not in seen]
+if missing:
+    start = next((i for i, l in enumerate(lines) if re.match(r"^\s*\[Spoofing\]\s*$", l.lstrip("\ufeff"), re.I)), None)
+    if start is None:
+        if lines and lines[-1] != "":
+            lines.append("")
+        lines.append("[Spoofing]")
+        end = len(lines)
+    else:
+        end = next((i for i in range(start + 1, len(lines)) if re.match(r"^\s*\[", lines[i])), len(lines))
+    lines[end:end] = [f"{k}={want[k]}" for k in missing]
+open(p, "wb").write(nl.join(lines).encode("utf-8", errors="surrogateescape"))
+PY
         cp -- "$optiscaler_lic" "$stage/optiscaler/OptiScaler_LICENSE.txt"
         opti_url=$(pin_root optiscaler archiveUrl)
         opti_sha=$(pin_root optiscaler archiveSha256)

@@ -153,14 +153,21 @@ fs::path resolve_spv_dir(const fs::path& base) {
 // opensr, marker rdna3.txt); the RX 6000 (gfx1030-1032, gfx1034; not the APUs) the set without matrix instructions
 // (CMake OSR_RDNA2, opensr-gfx103, marker rdna2.txt), also on any GPU with OSR_FORCE_RDNA2=1. Anything else is refused.
 // Returns 4, 3 or 2.
-int gpu_family(const std::vector<uint8_t>& elf, const std::string& gpu) {
-    if (const char* f = getenv("OSR_FORCE_RDNA2"); f && !strcmp(f, "1")) return 2;
-    const uint32_t mach = elf_mach(elf);
+// Maps EF_AMDGPU_MACH to the kernel family: 4 = RDNA4 (gfx1200 / gfx1201), 3 = RDNA3 / RDNA 3.5
+// (gfx1100-1103, gfx1150-1153), 2 = RDNA2 (gfx1030-1032, gfx1034; not the APUs). 0 = unknown.
+int elf_family(uint32_t mach) {
     if (mach == 0x48 || mach == 0x4e) return 4;
     for (uint32_t m : {0x41u, 0x46u, 0x47u, 0x44u, 0x43u, 0x4au, 0x55u, 0x58u})
         if (mach == m) return 3;
     for (uint32_t m : {0x36u, 0x37u, 0x38u, 0x3eu})
         if (mach == m) return 2;
+    return 0;
+}
+
+int gpu_family(const std::vector<uint8_t>& elf, const std::string& gpu) {
+    if (const char* f = getenv("OSR_FORCE_RDNA2"); f && !strcmp(f, "1")) return 2;
+    const uint32_t mach = elf_mach(elf);
+    if (const int fam = elf_family(mach)) return fam;
     throw std::invalid_argument("GPU " + gpu + " (gfx mach 0x" + [&] { char b[16]; snprintf(b, sizeof b, "%x", mach); return std::string(b); }() +
                                 ") is not an RX 9000 (RDNA4), RX 7000 (RDNA3) or RX 6000 (RDNA2): OpenSR runs on those only");
 }
@@ -904,15 +911,28 @@ int32_t api_check(const void* luid, const wchar_t* dlss) {
         std::vector<uint8_t> elf = ad.ok ? cached_elf(ad.cache, pack, 32) : std::vector<uint8_t>();
         std::string name = ad.name;
         int fam = 0;
-        if (elf.empty()) {
+        uint32_t mach = elf_mach(elf);
+        if (mach) fam = elf_family(mach);
+        if (!fam) {
+            // No usable EF_AMDGPU_MACH. On Proton/Wine + RADV the driver's pipeline ELF is absent or has
+            // no mach field (the Vulkan executor there works from device features instead), and some
+            // setups cache an ELF without one. Probe the Vulkan device and derive the family from the
+            // same cooperative-matrix capabilities the Vulkan executor uses: FP8 on RDNA4, FP16
+            // cooperative matrices on RDNA3 / RDNA 3.5, neither on RDNA2. Generic for every RDNA family,
+            // no per-device/PCI-ID exceptions.
             VkCompiler vc;
             std::string e;
             if (!vc.init(static_cast<const uint8_t*>(luid), e)) throw std::runtime_error("Vulkan: " + e);
-            elf = vc.pipeline_elf(pack, 32);
             name = vc.name;
-            if (ad.ok && !elf.empty()) store_elf(ad.cache, pack, 32, elf);
-            // RADV (Proton) has no pipeline ELF: the family from the device's features, as the Vulkan executor does at Create
-            if (elf.empty() && name.find("RADV") != std::string::npos) fam = vc.fp8 ? 4 : vc.coopmat ? 3 : 2;
+            if (!mach) {
+                elf = vc.pipeline_elf(pack, 32);
+                mach = elf_mach(elf);
+                if (mach) fam = elf_family(mach);
+                if (fam == 4 && ad.ok && !elf.empty()) store_elf(ad.cache, pack, 32, elf);
+            }
+            if (!fam && mach == 0) {
+                fam = vc.fp8 ? 4 : vc.coopmat ? 3 : 2;
+            }
         }
         if (!fam) fam = gpu_family(elf, name);
         if (fam != 4) family_dir(spv_base, fam);

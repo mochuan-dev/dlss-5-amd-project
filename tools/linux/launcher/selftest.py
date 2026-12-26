@@ -2592,8 +2592,11 @@ class TestAddons(unittest.TestCase):
             self.assertEqual(library.ini_value(raw, "Menu", "TTFFontPath"), font_path)
             self.assertEqual(library.ini_value(raw, "Menu", "FontSize"), "16")
             self.assertEqual(library.ini_value(raw, "Spoofing", "Dxgi"), "true")
-            self.assertEqual(library.ini_value(raw, "Spoofing", "Vulkan"), "true")
-            self.assertEqual(library.ini_value(raw, "Spoofing", "VulkanExtensionSpoofing"), "true")
+            self.assertEqual(library.ini_value(raw, "Spoofing", "Vulkan"), "false")
+            self.assertEqual(library.ini_value(raw, "Spoofing", "VulkanExtensionSpoofing"), "false")
+            self.assertEqual(library.ini_value(raw, "Spoofing", "DxgiFactoryWrapping"), "false")
+            self.assertEqual(library.ini_value(raw, "Spoofing", "StreamlineSpoofing"), "false")
+            self.assertEqual(library.ini_value(raw, "Spoofing", "SpoofHAGS"), "false")
 
             # Custom user font and custom FontSize must not be overwritten.
             ini.write_bytes(
@@ -2604,9 +2607,9 @@ class TestAddons(unittest.TestCase):
                 ini, want_nr=False, want_openrr=True, openrr_spoof="auto", cjk_font_path=font_path
             )
             raw2 = ini.read_bytes().decode("utf-8")
-            self.assertEqual(library.ini_value(raw2, "Spoofing", "Dxgi"), "auto")
-            self.assertEqual(library.ini_value(raw2, "Spoofing", "Vulkan"), "true")
-            self.assertEqual(library.ini_value(raw2, "Spoofing", "VulkanExtensionSpoofing"), "true")
+            self.assertEqual(library.ini_value(raw2, "Spoofing", "Dxgi"), "true")
+            self.assertEqual(library.ini_value(raw2, "Spoofing", "Vulkan"), "false")
+            self.assertEqual(library.ini_value(raw2, "Spoofing", "VulkanExtensionSpoofing"), "false")
             self.assertEqual(library.ini_value(raw2, "Menu", "TTFFontPath"), r"C:\Windows\Fonts\msyh.ttc")
             self.assertEqual(library.ini_value(raw2, "Menu", "FontSize"), "20")
 
@@ -2614,9 +2617,9 @@ class TestAddons(unittest.TestCase):
                 ini, want_nr=True, want_openrr=False, prior_openrr=True, cjk_font_path=font_path
             )
             raw3 = ini.read_bytes().decode("utf-8")
-            self.assertEqual(library.ini_value(raw3, "Spoofing", "Dxgi"), "auto")
-            self.assertEqual(library.ini_value(raw3, "Spoofing", "Vulkan"), "auto")
-            self.assertEqual(library.ini_value(raw3, "Spoofing", "VulkanExtensionSpoofing"), "auto")
+            self.assertEqual(library.ini_value(raw3, "Spoofing", "Dxgi"), "true")
+            self.assertEqual(library.ini_value(raw3, "Spoofing", "Vulkan"), "false")
+            self.assertEqual(library.ini_value(raw3, "Spoofing", "VulkanExtensionSpoofing"), "false")
 
             # Dangling RedOtter-managed TTFFontPath must be repaired when another CJK font is active,
             # and reset to auto when no CJK font plugin is active (prevents OptiScaler ImGui assert).
@@ -2677,18 +2680,18 @@ class TestAddons(unittest.TestCase):
                 ini, want_nr=False, want_openrr=True, openrr_spoof="auto", vulkan_auto=True
             )
             raw = ini.read_text(encoding="utf-8")
-            self.assertEqual(library.ini_value(raw, "Spoofing", "Dxgi"), "auto")
-            self.assertEqual(library.ini_value(raw, "Spoofing", "Vulkan"), "auto")
-            self.assertEqual(library.ini_value(raw, "Spoofing", "VulkanExtensionSpoofing"), "true")
+            self.assertEqual(library.ini_value(raw, "Spoofing", "Dxgi"), "true")
+            self.assertEqual(library.ini_value(raw, "Spoofing", "Vulkan"), "false")
+            self.assertEqual(library.ini_value(raw, "Spoofing", "VulkanExtensionSpoofing"), "false")
 
-            # full overrides vulkan_auto=True -> Dxgi=true, Vulkan=true, VulkanExtensionSpoofing=true
+            # full also stays on the safe policy (DXGI + AmdSpoofing only)
             addons.patch_optiscaler_ini(
                 ini, want_nr=False, want_openrr=True, openrr_spoof="full", vulkan_auto=True
             )
             raw_full = ini.read_text(encoding="utf-8")
             self.assertEqual(library.ini_value(raw_full, "Spoofing", "Dxgi"), "true")
-            self.assertEqual(library.ini_value(raw_full, "Spoofing", "Vulkan"), "true")
-            self.assertEqual(library.ini_value(raw_full, "Spoofing", "VulkanExtensionSpoofing"), "true")
+            self.assertEqual(library.ini_value(raw_full, "Spoofing", "Vulkan"), "false")
+            self.assertEqual(library.ini_value(raw_full, "Spoofing", "VulkanExtensionSpoofing"), "false")
 
             # Repo launcher-overrides.json lists TheGreatCircle.exe & DOOMTheDarkAges.exe
             exes = addons.load_openrr_vulkan_auto_exes()
@@ -2752,10 +2755,9 @@ class TestAddons(unittest.TestCase):
             )
             self.assertEqual(rc, 0)
             doom_ini = (g_doom / "OptiScaler.ini").read_text(encoding="utf-8")
-            self.assertEqual(library.ini_value(doom_ini, "Spoofing", "Dxgi"), "auto")
-            self.assertEqual(library.ini_value(doom_ini, "Spoofing", "Vulkan"), "auto")
-            self.assertEqual(library.ini_value(doom_ini, "Spoofing", "VulkanExtensionSpoofing"), "true")
-            self.assertTrue(any("DOOMTheDarkAges.exe" in ln for ln in logs))
+            self.assertEqual(library.ini_value(doom_ini, "Spoofing", "Dxgi"), "true")
+            self.assertEqual(library.ini_value(doom_ini, "Spoofing", "Vulkan"), "false")
+            self.assertEqual(library.ini_value(doom_ini, "Spoofing", "VulkanExtensionSpoofing"), "false")
 
             rc_full = addons.apply_optiscaler_addons(
                 pkg, g_doom, want_nr=False, want_openrr=True, openrr_spoof="full",
@@ -2764,8 +2766,8 @@ class TestAddons(unittest.TestCase):
             self.assertEqual(rc_full, 0)
             doom_ini_full = (g_doom / "OptiScaler.ini").read_text(encoding="utf-8")
             self.assertEqual(library.ini_value(doom_ini_full, "Spoofing", "Dxgi"), "true")
-            self.assertEqual(library.ini_value(doom_ini_full, "Spoofing", "Vulkan"), "true")
-            self.assertEqual(library.ini_value(doom_ini_full, "Spoofing", "VulkanExtensionSpoofing"), "true")
+            self.assertEqual(library.ini_value(doom_ini_full, "Spoofing", "Vulkan"), "false")
+            self.assertEqual(library.ini_value(doom_ini_full, "Spoofing", "VulkanExtensionSpoofing"), "false")
 
     def test_openrr_full_spoof_default(self):
         with tempfile.TemporaryDirectory() as td:
@@ -3444,7 +3446,7 @@ class E2E(unittest.TestCase):
                 self.assertFalse(g["status"]["nr"])
                 self.assertTrue(g["status"]["openrr"])
                 self.assertTrue(g["status"]["optipatcher"])
-                self.assertEqual(g["status"]["openrrSpoof"], "auto")
+                self.assertEqual(g["status"]["openrrSpoof"], "full")
                 openrr_v2 = (pkg / "optiscaler" / "asi" / "OtterRR.asi").is_file()
                 rr_asi_name = "OtterRR.asi" if openrr_v2 else "openrr-amd.asi"
                 rr_dir_name = "OtterRR" if openrr_v2 else "openrr-amd"
@@ -3453,9 +3455,15 @@ class E2E(unittest.TestCase):
                 self.assertTrue((own / rr_dir_name / "nvngx_dlssd.dll").is_file())
                 self.assertFalse((own / rr_dir_name / "aco").exists())
                 opti_ini_raw = (own / "OptiScaler.ini").read_text(encoding="utf-8", errors="replace")
-                self.assertEqual(library.ini_value(opti_ini_raw, "Spoofing", "Dxgi"), "auto")
-                self.assertEqual(library.ini_value(opti_ini_raw, "Spoofing", "Vulkan"), "true")
-                self.assertEqual(library.ini_value(opti_ini_raw, "Spoofing", "VulkanExtensionSpoofing"), "true")
+                self.assertEqual(library.ini_value(opti_ini_raw, "Spoofing", "Dxgi"), "true")
+                self.assertEqual(library.ini_value(opti_ini_raw, "Spoofing", "Vulkan"), "false")
+                self.assertEqual(library.ini_value(opti_ini_raw, "Spoofing", "VulkanExtensionSpoofing"), "false")
+                self.assertEqual(library.ini_value(opti_ini_raw, "Spoofing", "StreamlineSpoofing"), "false")
+                self.assertEqual(library.ini_value(opti_ini_raw, "Spoofing", "SpoofHAGS"), "false")
+                self.assertEqual(library.ini_value(opti_ini_raw, "Spoofing", "DxgiFactoryWrapping"), "false")
+                self.assertEqual(library.ini_value(opti_ini_raw, "Spoofing", "Registry"), "false")
+                self.assertEqual(library.ini_value(opti_ini_raw, "Spoofing", "User32"), "false")
+                self.assertEqual(library.ini_value(opti_ini_raw, "Spoofing", "D3DFeatureLevel"), "false")
                 self.assertEqual(library.ini_value(opti_ini_raw, "Menu", "UseHQFont"), "true")
                 self.assertEqual(library.ini_value(opti_ini_raw, "Menu", "FontSize"), "16")
                 self.assertIn("NotoSansCJKsc-Regular.ttf", library.ini_value(opti_ini_raw, "Menu", "TTFFontPath") or "")
